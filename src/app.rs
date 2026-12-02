@@ -185,6 +185,7 @@ pub struct YtmTidalApp {
     volume_restored_on_media: bool,
     last_volume_ipc: Instant,
     last_seek_ipc: Instant,
+    autoplay_pending: Option<(bool, Instant)>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -287,6 +288,25 @@ impl YtmTidalApp {
                             }
                             if app.dragging_progress.load(Ordering::Relaxed) {
                                 new_state.player.current_time = app.state.player.current_time;
+                            }
+                            if let Some((expected, until)) = app.autoplay_pending {
+                                if new_state.autoplay.enabled == expected
+                                    || !new_state.autoplay.available
+                                    || Instant::now() >= until
+                                {
+                                    app.autoplay_pending = None;
+                                } else {
+                                    new_state.autoplay.enabled = expected;
+                                    new_state.autoplay.status_text = if expected {
+                                        "Autoplay is on".to_string()
+                                    } else {
+                                        "Autoplay is off".to_string()
+                                    };
+                                    if !expected {
+                                        new_state.autoplay.items.clear();
+                                        new_state.autoplay.chips.clear();
+                                    }
+                                }
                             }
 
                             let on_watch_or_player =
@@ -504,6 +524,7 @@ impl YtmTidalApp {
             volume_restored_on_media: false,
             last_volume_ipc: past,
             last_seek_ipc: past,
+            autoplay_pending: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![search_sub, title_sub, desc_sub],
         };
@@ -848,7 +869,7 @@ impl YtmTidalApp {
     }
 
     pub fn navigate_url_from_local(&mut self, url: String, cx: &mut Context<Self>) {
-        self.dismiss_drawer_for_nav();
+        let was_drawer_open = self.drawer_tab.take().is_some();
         let was_local = self.active_view != ActiveView::Webapp;
         self.save_active_scroll();
         self.active_view = ActiveView::Webapp;
@@ -862,6 +883,9 @@ impl YtmTidalApp {
         };
 
         if was_local && !is_watch_url(&full) && urls_match_loosely(&full, &self.state.url) {
+            if was_drawer_open || self.state.player_page_open {
+                self.controller.send(WebCommand::ClosePlayerPage(None));
+            }
             self.push_nav_entry(NavTarget::Webapp(self.state.url.clone()));
             self.content_scroll.set_immediate(point(px(0.0), px(0.0)));
         } else {
@@ -1247,16 +1271,13 @@ impl YtmTidalApp {
 
     pub fn play_feed_release(&mut self, rel: &FeedRelease, cx: &mut Context<Self>) {
         self.feed_item_menu = None;
+        self.status_message = format!("Playing \"{}\" on YouTube Music…", rel.title);
         if rel.has_ytm_href() {
-            if rel.video_id.is_none() {
-                self.active_view = ActiveView::Webapp;
-            }
             self.controller.send(WebCommand::PlayRelease {
                 href: rel.href.clone(),
                 video_id: rel.video_id.clone(),
             });
         } else {
-            self.status_message = format!("Playing \"{}\" on YouTube Music…", rel.title);
             self.controller.send(WebCommand::ResolveRelease {
                 artist: rel.artist_name.clone(),
                 title: rel.title.clone(),
@@ -1473,6 +1494,39 @@ impl YtmTidalApp {
         cx.notify();
     }
 
+    pub fn toggle_autoplay(&mut self, cx: &mut Context<Self>) {
+        if !self.state.autoplay.available {
+            return;
+        }
+        let next_enabled = !self.state.autoplay.enabled;
+        self.state.autoplay.enabled = next_enabled;
+        self.state.autoplay.status_text = if next_enabled {
+            "Autoplay is on".to_string()
+        } else {
+            "Autoplay is off".to_string()
+        };
+        if !next_enabled {
+            self.state.autoplay.items.clear();
+            self.state.autoplay.chips.clear();
+        }
+        self.autoplay_pending = Some((next_enabled, Instant::now() + Duration::from_millis(750)));
+        self.controller.send(WebCommand::ToggleAutoplay);
+        cx.notify();
+    }
+
+    pub fn play_autoplay_item(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < self.state.autoplay.items.len() {
+            let mut item = self.state.autoplay.items.remove(idx);
+            for q in &mut self.state.queue {
+                q.is_playing = false;
+            }
+            item.is_playing = true;
+            self.state.queue.push(item);
+        }
+        self.controller.send(WebCommand::PlayAutoplayItem(idx));
+        cx.notify();
+    }
+
     fn any_input_focused(&self, window: &Window, cx: &App) -> bool {
         self.search_input.read(cx).is_focused(window)
             || self.new_playlist_title.read(cx).is_focused(window)
@@ -1548,9 +1602,55 @@ pub fn upscale_artwork_url(url: &str) -> String {
     url.to_string()
 }
 
+fn browse_key_from_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let path = if let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    {
+        match rest.find('/') {
+            Some(i) => &rest[i + 1..],
+            None => "",
+        }
+    } else {
+        trimmed.trim_start_matches('/')
+    };
+
+    if let Some(rest) = path.strip_prefix("channel/") {
+        let id = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+        if !id.is_empty() {
+            return Some(id.to_string());
+        }
+    } else if let Some(rest) = path.strip_prefix("browse/") {
+        let id = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+        if !id.is_empty() {
+            return Some(id.to_string());
+        }
+    } else if let Some(query) = path.strip_prefix("playlist?") {
+        for pair in query.split('#').next().unwrap_or("").split('&') {
+            if let Some(val) = pair.strip_prefix("list=")
+                && !val.is_empty()
+            {
+                return Some(if val.starts_with("VL") {
+                    val.to_string()
+                } else {
+                    format!("VL{val}")
+                });
+            }
+        }
+    }
+    None
+}
+
 fn urls_match_loosely(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim_end_matches('/').to_lowercase();
-    norm(a) == norm(b)
+    if norm(a) == norm(b) {
+        return true;
+    }
+    if let (Some(ka), Some(kb)) = (browse_key_from_url(a), browse_key_from_url(b)) {
+        return ka == kb;
+    }
+    false
 }
 
 fn is_watch_url(url: &str) -> bool {
@@ -1691,5 +1791,25 @@ mod tests {
         assert!(!is_watch_url("https://music.youtube.com/playlist?list=PL1"));
         assert!(!is_watch_url("https://music.youtube.com/browse/MPREb_123"));
         assert!(!is_watch_url("https://music.youtube.com/search?q=watch+tower"));
+    }
+
+    #[test]
+    fn matches_equivalent_ytm_browse_and_channel_urls() {
+        assert!(urls_match_loosely(
+            "https://music.youtube.com/browse/UC123abc",
+            "https://music.youtube.com/channel/UC123abc",
+        ));
+        assert!(urls_match_loosely(
+            "https://music.youtube.com/browse/VLPLxyz",
+            "https://music.youtube.com/playlist?list=PLxyz",
+        ));
+        assert!(urls_match_loosely(
+            "https://music.youtube.com/browse/MPREb_abc",
+            "https://music.youtube.com/browse/MPREb_abc?si=123",
+        ));
+        assert!(!urls_match_loosely(
+            "https://music.youtube.com/watch?v=abc&list=PLxyz",
+            "https://music.youtube.com/playlist?list=PLxyz",
+        ));
     }
 }

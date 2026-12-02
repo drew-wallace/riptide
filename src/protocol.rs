@@ -433,6 +433,17 @@ pub struct QueueItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AutoplayState {
+    pub available: bool,
+    pub enabled: bool,
+    pub subtitle: String,
+    pub status_text: String,
+    pub chips: Vec<FilterChip>,
+    pub items: Vec<QueueItem>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MenuAction {
     pub id: String,
     pub label: String,
@@ -490,6 +501,7 @@ pub struct BridgeState {
     pub shelves: Vec<ContentShelf>,
     pub sidebar_playlists: Vec<SidebarPlaylist>,
     pub queue: Vec<QueueItem>,
+    pub autoplay: AutoplayState,
     pub lyrics: LyricsState,
     pub related_shelves: Vec<ContentShelf>,
     pub popup_menu: Vec<MenuAction>,
@@ -547,6 +559,8 @@ pub enum WebCommand {
         from: usize,
         to: usize,
     },
+    ToggleAutoplay,
+    PlayAutoplayItem(usize),
     RequestLyrics,
     RequestRelated,
     ClosePlayerPage(Option<String>),
@@ -634,7 +648,21 @@ mod tests {
                 "title": "You might also like",
                 "kind": "list",
                 "items": [{ "id": "act-rel-1", "title": "Wait", "subtitle": "M83" }]
-            }]
+            }],
+            "autoplay": {
+                "available": true,
+                "enabled": true,
+                "subtitle": "Add similar content to the end of the queue",
+                "status_text": "Autoplay is on",
+                "chips": [{ "id": "act-chip-1", "label": "All", "selected": true }],
+                "items": [{
+                    "id": "act-auto-1",
+                    "title": "Reunion",
+                    "artist": "M83",
+                    "duration": "3:55",
+                    "is_playing": false
+                }]
+            }
         }"#;
         let state: BridgeState = serde_json::from_str(json).expect("valid bridge state");
         assert!(state.player_page_open);
@@ -648,6 +676,11 @@ mod tests {
             "Unsubscribe"
         );
         assert_eq!(state.related_shelves.len(), 1);
+        assert!(state.autoplay.available);
+        assert!(state.autoplay.enabled);
+        assert_eq!(state.autoplay.chips.len(), 1);
+        assert_eq!(state.autoplay.items.len(), 1);
+        assert_eq!(state.autoplay.items[0].title, "Reunion");
     }
 
     #[test]

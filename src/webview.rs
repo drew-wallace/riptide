@@ -659,6 +659,10 @@ fn dispatch_js_command(webview: &WebView, cmd: WebCommand) {
         WebCommand::MoveQueueItem { from, to } => {
             format!("window.__ytmMask?.moveQueueItem({from}, {to});")
         }
+        WebCommand::ToggleAutoplay => "window.__ytmMask?.toggleAutoplay();".to_string(),
+        WebCommand::PlayAutoplayItem(idx) => {
+            format!("window.__ytmMask?.playAutoplayItem({idx});")
+        }
         WebCommand::RequestLyrics => "window.__ytmMask?.requestLyrics();".to_string(),
         WebCommand::RequestRelated => "window.__ytmMask?.requestRelated();".to_string(),
         WebCommand::ClosePlayerPage(fallback_url) => {

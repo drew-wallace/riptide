@@ -475,243 +475,620 @@ fn drawer_tab_btn(
 
 fn render_queue_body(app: &YtmTidalApp, cx: &mut Context<YtmTidalApp>) -> impl IntoElement {
     let queue = app.state.queue.clone();
+    let autoplay = app.state.autoplay.clone();
+    let show_autoplay_toggle = autoplay.available;
+    let show_autoplay_section =
+        (autoplay.available || !autoplay.items.is_empty()) && (!queue.is_empty() || !autoplay.items.is_empty());
+    let autoplay_enabled = autoplay.enabled;
+    let autoplay_subtitle = if autoplay.subtitle.is_empty() {
+        "Add similar content to the end of the queue".to_string()
+    } else {
+        autoplay.subtitle.clone()
+    };
+    let autoplay_status = if autoplay.status_text.is_empty() {
+        if autoplay_enabled {
+            "Autoplay is on".to_string()
+        } else {
+            "Autoplay is off".to_string()
+        }
+    } else {
+        autoplay.status_text.clone()
+    };
+    let autoplay_count = autoplay.items.len();
 
     div()
-        .id("queue-scroll")
-        .track_scroll(&app.drawer_scroll.handle)
+        .flex()
+        .flex_col()
         .flex_1()
-        .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .min_h_full()
-                .p_3()
-                .gap_1()
-                .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
-                    cx.stop_propagation();
-                    this.handle_smooth_scroll(ScrollTarget::Drawer, ev, cx);
-                }))
-        .when(queue.is_empty(), |el| {
+        .min_h_0()
+        .overflow_hidden()
+        // Pinned Autoplay toggle bar matching YouTube Music's Up Next sidebar header
+        .when(show_autoplay_toggle, |el| {
             el.child(
                 div()
-                    .mt_8()
-                    .p_5()
-                    .rounded(px(10.0))
-                    .bg(TidalTheme::bg_surface())
-                    .border_1()
-                    .border_color(TidalTheme::border_subtle())
                     .flex()
-                    .flex_col()
                     .items_center()
+                    .justify_between()
                     .gap_3()
+                    .px_3p5()
+                    .py_2p5()
+                    .bg(TidalTheme::bg_drawer())
+                    .border_b_1()
+                    .border_color(TidalTheme::border_subtle())
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(TidalTheme::text_primary())
-                            .child("Play Queue is empty"),
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(TidalTheme::text_primary())
+                                    .child("Autoplay"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(TidalTheme::text_muted())
+                                    .truncate()
+                                    .child(autoplay_subtitle),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_center()
-                            .text_color(TidalTheme::text_muted())
-                            .child("Start playing any track or playlist, then sync the live YouTube Music queue."),
-                    )
-                    .child(
-                        div()
-                            .id("sync-queue-btn")
-                            .cursor_pointer()
-                            .px_3p5()
-                            .py_1p5()
-                            .rounded(px(6.0))
-                            .bg(TidalTheme::bg_surface_active())
-                            .border_1()
-                            .border_color(TidalTheme::border_default())
-                            .hover(|s| s.border_color(TidalTheme::accent()))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(TidalTheme::text_primary())
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.controller.send(WebCommand::RequestQueue);
-                            }))
-                            .child("Sync Queue"),
-                    ),
-            )
-        })
-        .children(queue.into_iter().enumerate().map(|(idx, item)| {
-            let menu_id = item.menu_id.clone();
-            let playing = item.is_playing;
-            let art_group: SharedString = format!("queue-art-{idx}").into();
-            let drag_payload = DragQueueItem {
-                index: idx,
-                title: item.title.clone(),
-                artist: item.artist.clone(),
-            };
-
-            div()
-                .id(("queue-item", idx))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_2()
-                .rounded(px(6.0))
-                .bg(if playing {
-                    TidalTheme::accent_tint()
-                } else {
-                    TidalTheme::bg_drawer()
-                })
-                .border_1()
-                .border_color(if playing {
-                    TidalTheme::accent()
-                } else {
-                    TidalTheme::bg_drawer()
-                })
-                .hover(|s| s.bg(TidalTheme::bg_surface_hover()))
-                .on_drag(drag_payload, |drag, _pos, _window, cx| {
-                    cx.new(|_| QueueDragPreview {
-                        title: drag.title.clone(),
-                        artist: drag.artist.clone(),
-                    })
-                })
-                .drag_over::<DragQueueItem>(move |style, drag, _window, _cx| {
-                    if drag.index != idx {
-                        if drag.index < idx {
-                            style
-                                .border_b_2()
-                                .border_color(TidalTheme::accent())
-                                .bg(TidalTheme::bg_surface_hover())
-                        } else {
-                            style
-                                .border_t_2()
-                                .border_color(TidalTheme::accent())
-                                .bg(TidalTheme::bg_surface_hover())
-                        }
-                    } else {
-                        style.opacity(0.45)
-                    }
-                })
-                .on_drop(cx.listener(move |this, drag: &DragQueueItem, _, cx| {
-                    this.move_queue_item(drag.index, idx, cx);
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.play_queue_item(idx, cx);
-                }))
-                // Subtle drag handle grip
-                .child(
-                    div()
-                        .w(px(14.0))
-                        .flex_shrink_0()
-                        .text_center()
-                        .text_xs()
-                        .text_color(TidalTheme::text_muted())
-                        .child("⋮⋮"),
-                )
-                // Album art with on-hover Play button
-                .child(
-                    div()
-                        .id(("queue-art-play", idx))
-                        .group(art_group.clone())
-                        .relative()
-                        .w(px(40.0))
-                        .h(px(40.0))
-                        .flex_shrink_0()
-                        .cursor_pointer()
-                        .tooltip(tidal_tooltip("Play track", None))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.play_queue_item(idx, cx);
-                        }))
-                        .child(artwork_box(item.artwork_url.as_deref(), px(40.0), false))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(6.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(TidalTheme::overlay_dark())
-                                .opacity(if playing { 0.85 } else { 0.0 })
-                                .group_hover(art_group, |s| s.opacity(1.0))
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(TidalTheme::accent())
-                                .child("▶"),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if playing {
-                                    TidalTheme::accent()
-                                } else {
-                                    TidalTheme::text_primary()
-                                })
-                                .truncate()
-                                .child(item.title),
-                        )
-                        .child(render_text_links(
-                            "queue-link",
-                            idx,
-                            &item.artist_links,
-                            &item.artist,
-                            px(11.0),
-                            cx,
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .text_color(TidalTheme::text_muted())
-                        .child(item.duration),
-                )
-                .when_some(menu_id, |row, mid| {
-                    row.child(
-                        div()
-                            .id(("queue-item-menu", idx))
+                            .id("queue-autoplay-toggle")
                             .cursor_pointer()
                             .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .rounded_full()
-                            .hover(|s| {
-                                s.bg(TidalTheme::bg_surface_active())
-                                    .text_color(TidalTheme::accent())
+                            .w(px(40.0))
+                            .h(px(22.0))
+                            .p(px(2.5))
+                            .rounded(px(11.0))
+                            .bg(if autoplay_enabled {
+                                TidalTheme::accent()
+                            } else {
+                                TidalTheme::bg_surface_active()
                             })
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(TidalTheme::text_secondary())
-                            .tooltip(tidal_tooltip("More actions", None))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_context_menu(mid.clone(), ev.position, cx);
-                                }),
+                            .border_1()
+                            .border_color(if autoplay_enabled {
+                                TidalTheme::accent()
+                            } else {
+                                TidalTheme::border_strong()
+                            })
+                            .justify_end()
+                            .when(!autoplay_enabled, |sw| sw.justify_start())
+                            .tooltip(tidal_tooltip(
+                                if autoplay_enabled {
+                                    "Turn off autoplay"
+                                } else {
+                                    "Turn on autoplay"
+                                },
+                                None,
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_autoplay(cx);
+                            }))
+                            .child(
+                                div()
+                                    .w(px(15.0))
+                                    .h(px(15.0))
+                                    .rounded_full()
+                                    .bg(if autoplay_enabled {
+                                        TidalTheme::text_inverse()
+                                    } else {
+                                        TidalTheme::text_secondary()
+                                    }),
+                            ),
+                    ),
+            )
+        })
+        .child(
+            div()
+                .id("queue-scroll")
+                .track_scroll(&app.drawer_scroll.handle)
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_h_full()
+                        .p_3()
+                        .gap_1()
+                        .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                            cx.stop_propagation();
+                            this.handle_smooth_scroll(ScrollTarget::Drawer, ev, cx);
+                        }))
+                        .when(queue.is_empty() && autoplay.items.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .mt_8()
+                                    .p_5()
+                                    .rounded(px(10.0))
+                                    .bg(TidalTheme::bg_surface())
+                                    .border_1()
+                                    .border_color(TidalTheme::border_subtle())
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(TidalTheme::text_primary())
+                                            .child("Play Queue is empty"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_center()
+                                            .text_color(TidalTheme::text_muted())
+                                            .child("Start playing any track or playlist, then sync the live YouTube Music queue."),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("sync-queue-btn")
+                                            .cursor_pointer()
+                                            .px_3p5()
+                                            .py_1p5()
+                                            .rounded(px(6.0))
+                                            .bg(TidalTheme::bg_surface_active())
+                                            .border_1()
+                                            .border_color(TidalTheme::border_default())
+                                            .hover(|s| s.border_color(TidalTheme::accent()))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(TidalTheme::text_primary())
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.controller.send(WebCommand::RequestQueue);
+                                            }))
+                                            .child("Sync Queue"),
+                                    ),
                             )
-                            .child("⋯"),
-                    )
-                })
-        })),
+                        })
+                        .children(queue.into_iter().enumerate().map(|(idx, item)| {
+                            let menu_id = item.menu_id.clone();
+                            let playing = item.is_playing;
+                            let art_group: SharedString = format!("queue-art-{idx}").into();
+                            let drag_payload = DragQueueItem {
+                                index: idx,
+                                title: item.title.clone(),
+                                artist: item.artist.clone(),
+                            };
+
+                            div()
+                                .id(("queue-item", idx))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(if playing {
+                                    TidalTheme::accent_tint()
+                                } else {
+                                    TidalTheme::bg_drawer()
+                                })
+                                .border_1()
+                                .border_color(if playing {
+                                    TidalTheme::accent()
+                                } else {
+                                    TidalTheme::bg_drawer()
+                                })
+                                .hover(|s| s.bg(TidalTheme::bg_surface_hover()))
+                                .on_drag(drag_payload, |drag, _pos, _window, cx| {
+                                    cx.new(|_| QueueDragPreview {
+                                        title: drag.title.clone(),
+                                        artist: drag.artist.clone(),
+                                    })
+                                })
+                                .drag_over::<DragQueueItem>(move |style, drag, _window, _cx| {
+                                    if drag.index != idx {
+                                        if drag.index < idx {
+                                            style
+                                                .border_b_2()
+                                                .border_color(TidalTheme::accent())
+                                                .bg(TidalTheme::bg_surface_hover())
+                                        } else {
+                                            style
+                                                .border_t_2()
+                                                .border_color(TidalTheme::accent())
+                                                .bg(TidalTheme::bg_surface_hover())
+                                        }
+                                    } else {
+                                        style.opacity(0.45)
+                                    }
+                                })
+                                .on_drop(cx.listener(move |this, drag: &DragQueueItem, _, cx| {
+                                    this.move_queue_item(drag.index, idx, cx);
+                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.play_queue_item(idx, cx);
+                                }))
+                                // Subtle drag handle grip
+                                .child(
+                                    div()
+                                        .w(px(14.0))
+                                        .flex_shrink_0()
+                                        .text_center()
+                                        .text_xs()
+                                        .text_color(TidalTheme::text_muted())
+                                        .child("⋮⋮"),
+                                )
+                                // Album art with on-hover Play button
+                                .child(
+                                    div()
+                                        .id(("queue-art-play", idx))
+                                        .group(art_group.clone())
+                                        .relative()
+                                        .w(px(40.0))
+                                        .h(px(40.0))
+                                        .flex_shrink_0()
+                                        .cursor_pointer()
+                                        .tooltip(tidal_tooltip("Play track", None))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.play_queue_item(idx, cx);
+                                        }))
+                                        .child(artwork_box(item.artwork_url.as_deref(), px(40.0), false))
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .rounded(px(6.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .bg(TidalTheme::overlay_dark())
+                                                .opacity(if playing { 0.85 } else { 0.0 })
+                                                .group_hover(art_group, |s| s.opacity(1.0))
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(TidalTheme::accent())
+                                                .child("▶"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if playing {
+                                                    TidalTheme::accent()
+                                                } else {
+                                                    TidalTheme::text_primary()
+                                                })
+                                                .truncate()
+                                                .child(item.title),
+                                        )
+                                        .child(render_text_links(
+                                            "queue-link",
+                                            idx,
+                                            &item.artist_links,
+                                            &item.artist,
+                                            px(11.0),
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(11.0))
+                                        .text_color(TidalTheme::text_muted())
+                                        .child(item.duration),
+                                )
+                                .when_some(menu_id, |row, mid| {
+                                    row.child(
+                                        div()
+                                            .id(("queue-item-menu", idx))
+                                            .cursor_pointer()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .rounded_full()
+                                            .hover(|s| {
+                                                s.bg(TidalTheme::bg_surface_active())
+                                                    .text_color(TidalTheme::accent())
+                                            })
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(TidalTheme::text_secondary())
+                                            .tooltip(tidal_tooltip("More actions", None))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.open_context_menu(mid.clone(), ev.position, cx);
+                                                }),
+                                            )
+                                            .child("⋯"),
+                                    )
+                                })
+                        }))
+                        // Upcoming Autoplay section (status header, steering chips, and upcoming tracks)
+                        .when(show_autoplay_section, |el| {
+                            el.child(
+                                div()
+                                    .mt_3()
+                                    .pt_3()
+                                    .border_t_1()
+                                    .border_color(TidalTheme::border_subtle())
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_2()
+                                            .pb_1p5()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .w(px(6.0))
+                                                            .h(px(6.0))
+                                                            .rounded_full()
+                                                            .bg(if autoplay_enabled {
+                                                                TidalTheme::accent()
+                                                            } else {
+                                                                TidalTheme::text_muted()
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(if autoplay_enabled {
+                                                                TidalTheme::text_primary()
+                                                            } else {
+                                                                TidalTheme::text_muted()
+                                                            })
+                                                            .child(autoplay_status),
+                                                    ),
+                                            )
+                                            .when(autoplay_enabled && autoplay_count > 0, |hdr| {
+                                                hdr.child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(TidalTheme::text_muted())
+                                                        .child(format!("{autoplay_count} upcoming")),
+                                                )
+                                            }),
+                                    )
+                                    .when(autoplay_enabled && !autoplay.chips.is_empty(), |sec| {
+                                        sec.child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .px_2()
+                                                .pb_2()
+                                                .children(autoplay.chips.into_iter().enumerate().map(
+                                                    |(cidx, chip)| {
+                                                        let chip_id = chip.id.clone();
+                                                        let selected = chip.selected;
+                                                        div()
+                                                            .id(("autoplay-chip", cidx))
+                                                            .cursor_pointer()
+                                                            .px_2p5()
+                                                            .py_1()
+                                                            .rounded(px(14.0))
+                                                            .bg(if selected {
+                                                                TidalTheme::text_primary()
+                                                            } else {
+                                                                TidalTheme::bg_surface()
+                                                            })
+                                                            .border_1()
+                                                            .border_color(if selected {
+                                                                TidalTheme::text_primary()
+                                                            } else {
+                                                                TidalTheme::border_default()
+                                                            })
+                                                            .hover(|s| {
+                                                                if selected {
+                                                                    s.bg(TidalTheme::accent())
+                                                                        .border_color(TidalTheme::accent())
+                                                                } else {
+                                                                    s.bg(TidalTheme::bg_surface_hover())
+                                                                        .border_color(TidalTheme::border_strong())
+                                                                }
+                                                            })
+                                                            .text_size(px(11.0))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(if selected {
+                                                                TidalTheme::text_inverse()
+                                                            } else {
+                                                                TidalTheme::text_primary()
+                                                            })
+                                                            .on_click(cx.listener(move |this, _, _, _| {
+                                                                this.controller.send(
+                                                                    WebCommand::ClickItem(chip_id.clone()),
+                                                                );
+                                                            }))
+                                                            .child(chip.label)
+                                                    },
+                                                )),
+                                        )
+                                    })
+                                    .when(autoplay_enabled && autoplay.items.is_empty(), |sec| {
+                                        sec.child(
+                                            div()
+                                                .px_2()
+                                                .py_2()
+                                                .text_xs()
+                                                .text_color(TidalTheme::text_muted())
+                                                .child("Loading upcoming autoplay tracks…"),
+                                        )
+                                    })
+                                    .when(autoplay_enabled && !autoplay.items.is_empty(), |sec| {
+                                        sec.children(autoplay.items.into_iter().enumerate().map(
+                                            |(idx, item)| {
+                                                let menu_id = item.menu_id.clone();
+                                                let art_group: SharedString =
+                                                    format!("autoplay-art-{idx}").into();
+
+                                                div()
+                                                    .id(("autoplay-item", idx))
+                                                    .cursor_pointer()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .px_2()
+                                                    .py_2()
+                                                    .rounded(px(6.0))
+                                                    .bg(TidalTheme::bg_drawer())
+                                                    .border_1()
+                                                    .border_color(TidalTheme::bg_drawer())
+                                                    .hover(|s| s.bg(TidalTheme::bg_surface_hover()))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.play_autoplay_item(idx, cx);
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .id(("autoplay-art-play", idx))
+                                                            .group(art_group.clone())
+                                                            .relative()
+                                                            .w(px(40.0))
+                                                            .h(px(40.0))
+                                                            .flex_shrink_0()
+                                                            .cursor_pointer()
+                                                            .tooltip(tidal_tooltip("Play track", None))
+                                                            .on_mouse_down(
+                                                                MouseButton::Left,
+                                                                |_, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                },
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.play_autoplay_item(idx, cx);
+                                                                },
+                                                            ))
+                                                            .child(artwork_box(
+                                                                item.artwork_url.as_deref(),
+                                                                px(40.0),
+                                                                false,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .absolute()
+                                                                    .inset_0()
+                                                                    .rounded(px(6.0))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .bg(TidalTheme::overlay_dark())
+                                                                    .opacity(0.0)
+                                                                    .group_hover(art_group, |s| {
+                                                                        s.opacity(1.0)
+                                                                    })
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::BOLD)
+                                                                    .text_color(TidalTheme::accent())
+                                                                    .child("▶"),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(TidalTheme::text_primary())
+                                                                    .truncate()
+                                                                    .child(item.title),
+                                                            )
+                                                            .child(render_text_links(
+                                                                "autoplay-link",
+                                                                idx,
+                                                                &item.artist_links,
+                                                                &item.artist,
+                                                                px(11.0),
+                                                                cx,
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_size(px(11.0))
+                                                            .text_color(TidalTheme::text_muted())
+                                                            .child(item.duration),
+                                                    )
+                                                    .when_some(menu_id, |row, mid| {
+                                                        row.child(
+                                                            div()
+                                                                .id(("autoplay-item-menu", idx))
+                                                                .cursor_pointer()
+                                                                .flex_shrink_0()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .w(px(28.0))
+                                                                .h(px(28.0))
+                                                                .rounded_full()
+                                                                .hover(|s| {
+                                                                    s.bg(TidalTheme::bg_surface_active())
+                                                                        .text_color(TidalTheme::accent())
+                                                                })
+                                                                .text_base()
+                                                                .font_weight(FontWeight::BOLD)
+                                                                .text_color(TidalTheme::text_secondary())
+                                                                .tooltip(tidal_tooltip("More actions", None))
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    cx.listener(
+                                                                        move |this,
+                                                                              ev: &MouseDownEvent,
+                                                                              _,
+                                                                              cx| {
+                                                                            cx.stop_propagation();
+                                                                            this.open_context_menu(
+                                                                                mid.clone(),
+                                                                                ev.position,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .child("⋯"),
+                                                        )
+                                                    })
+                                            },
+                                        ))
+                                    }),
+                            )
+                        }),
+                ),
         )
 }
 
