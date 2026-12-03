@@ -58,13 +58,23 @@ Prerequisites on Windows:
 cargo run --release
 ```
 
-## Keyboard Shortcuts
+## Media Controls & Keyboard Shortcuts
+
+Riptide integrates with **Windows System Media Transport Controls (SMTC)**, so hardware keyboard media keys (`Play/Pause`, `Next`, `Previous`, `Stop`, `Fast Forward`, `Rewind`), Bluetooth/headset controls, and the Windows Quick Settings / Lock Screen media overlay control playback globally—even when Riptide is minimized or in the background. Hardware volume keys continue controlling Windows system volume.
 
 | Shortcut | Action |
 |---|---|
-| `Space` | Play / Pause (when search bar is not focused) |
+| `Space` / `K` | Play / Pause (when a text field is not focused) |
+| `Shift + N` / `Ctrl + Right` | Next track |
+| `Shift + P` / `Ctrl + Left` | Previous track |
+| `Up` / `Down` | Volume Up / Down (±5%) |
+| `M` | Mute / Unmute |
+| `Left` / `Right` | Seek Backward / Forward (±5s) |
+| `J` / `L` | Seek Backward / Forward (±10s) |
+| `S` | Toggle Shuffle |
+| `R` | Cycle Repeat (Off / All / One) |
 | `Ctrl + K` | Focus Search bar |
 | `Enter` | Submit Search |
-| `Esc` | Clear / Blur Search bar |
+| `Esc` | Clear / Blur Search bar or Dismiss overlay |
 | `Alt + Left` / `Alt + Right` | Navigate Back / Forward |
 | `Ctrl + Shift + W` | Toggle visibility of the underlying YouTube Music WebView2 window |

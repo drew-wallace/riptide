@@ -3158,6 +3158,44 @@
       }
       scheduleSync(80);
     },
+    play() {
+      const bar = document.querySelector("ytmusic-player-bar");
+      const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      const isPlaying = video ? !video.paused && !video.ended && video.readyState > 1 : false;
+      if (isPlaying) {
+        scheduleSync(40);
+        return;
+      }
+      const btn = bar && bar.querySelector("#play-pause-button");
+      if (btn) clickEl(btn);
+      else {
+        const moviePlayer = getPlayerApi(bar);
+        if (moviePlayer && typeof moviePlayer.playVideo === "function") moviePlayer.playVideo();
+        else if (video) video.play();
+      }
+      scheduleSync(80);
+    },
+    pause() {
+      const bar = document.querySelector("ytmusic-player-bar");
+      const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      const isPlaying = video ? !video.paused && !video.ended && video.readyState > 1 : false;
+      if (!isPlaying) {
+        scheduleSync(40);
+        return;
+      }
+      const btn = bar && bar.querySelector("#play-pause-button");
+      if (btn) clickEl(btn);
+      else {
+        const moviePlayer = getPlayerApi(bar);
+        if (moviePlayer && typeof moviePlayer.pauseVideo === "function") moviePlayer.pauseVideo();
+        else if (video) video.pause();
+      }
+      scheduleSync(80);
+    },
+    stop() {
+      this.pause();
+      this.seekSeconds(0);
+    },
     next() {
       const btn = document.querySelector("ytmusic-player-bar .next-button");
       if (btn) clickEl(btn);
@@ -3175,7 +3213,15 @@
       const moviePlayer = getPlayerApi(bar);
       const timing = getPlayerTiming(bar, moviePlayer, video);
       if (timing.duration <= 0) return;
-      const target = f * timing.duration;
+      this.seekSeconds(f * timing.duration);
+    },
+    seekSeconds(seconds) {
+      const bar = document.querySelector("ytmusic-player-bar");
+      const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      const moviePlayer = getPlayerApi(bar);
+      const timing = getPlayerTiming(bar, moviePlayer, video);
+      if (timing.duration <= 0) return;
+      const target = Math.max(0, Math.min(timing.duration, Number(seconds) || 0));
       if (moviePlayer && typeof moviePlayer.seekTo === "function") {
         moviePlayer.seekTo(target, true);
       } else if (video) {
@@ -3189,6 +3235,15 @@
         video.currentTime = offset + target;
       }
       scheduleSync(80);
+    },
+    seekBy(deltaSeconds) {
+      const delta = Number(deltaSeconds) || 0;
+      const bar = document.querySelector("ytmusic-player-bar");
+      const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      const moviePlayer = getPlayerApi(bar);
+      const timing = getPlayerTiming(bar, moviePlayer, video);
+      if (timing.duration <= 0) return;
+      this.seekSeconds(timing.currentTime + delta);
     },
     setVolume(vol) {
       const v = Math.max(0, Math.min(100, Math.round(Number(vol) || 0)));
@@ -3238,10 +3293,53 @@
       if (btn) clickEl(btn);
       scheduleSync(150);
     },
+    setShuffle(enabled) {
+      const want = !!enabled;
+      const btn = document.querySelector("ytmusic-player-bar .shuffle button, ytmusic-player-bar .shuffle");
+      if (!btn) return;
+      const current = btn.getAttribute("aria-pressed") === "true";
+      if (current !== want) {
+        clickEl(btn);
+        scheduleSync(150);
+      }
+    },
     cycleRepeat() {
       const btn = document.querySelector("ytmusic-player-bar .repeat button, ytmusic-player-bar .repeat");
       if (btn) clickEl(btn);
       scheduleSync(150);
+    },
+    setRepeatMode(targetMode) {
+      const want = String(targetMode || "off").toLowerCase();
+      const readCurrent = () => {
+        const bar = document.querySelector("ytmusic-player-bar");
+        if (!bar) return "off";
+        const attr = (
+          bar.getAttribute("repeat-mode") ||
+          bar.getAttribute("repeat-mode_") ||
+          ""
+        ).toUpperCase();
+        if (attr === "ALL") return "all";
+        if (attr === "ONE") return "one";
+        const repBtn = bar.querySelector(".repeat");
+        const label = (
+          (repBtn && (repBtn.getAttribute("aria-label") || repBtn.getAttribute("title"))) ||
+          ""
+        ).toLowerCase();
+        if (label.includes("repeat one")) return "one";
+        if (label.includes("repeat all")) return "all";
+        return "off";
+      };
+      const step = attemptsLeft => {
+        if (attemptsLeft <= 0 || readCurrent() === want) {
+          scheduleSync(120);
+          return;
+        }
+        const btn = document.querySelector("ytmusic-player-bar .repeat button, ytmusic-player-bar .repeat");
+        if (!btn) return;
+        clickEl(btn);
+        setTimeout(() => step(attemptsLeft - 1), 90);
+      };
+      step(3);
     },
     setPlaybackMode(mode) {
       const wantVideo = String(mode || "").toLowerCase() === "video";

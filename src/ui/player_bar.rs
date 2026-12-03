@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use gpui::{Context, FontWeight, Window, div, prelude::*, px};
+use gpui::{Context, FontWeight, ScrollDelta, ScrollWheelEvent, Window, div, prelude::*, px};
 
 use crate::app::{DrawerTab, YtmTidalApp};
 use crate::protocol::{LikeStatus, RepeatMode, WebCommand, format_time};
@@ -53,7 +53,8 @@ pub fn render_player_bar(
     let is_dragging_volume = dragging_volume.load(Ordering::Relaxed);
     let hover_active = app.progress_hover_active.clone();
     let vol_hover_active = app.volume_hover_active.clone();
-    let show_volume_pill = is_dragging_volume || app.volume_hover.is_some();
+    let show_volume_pill =
+        is_dragging_volume || app.volume_hover.is_some() || app.is_volume_osd_visible();
 
     // Live time-preview tooltip floating directly above the cursor when hovering over the progress bar
     let hover_preview = app.progress_hover.and_then(|(frac, cursor_x)| {
@@ -242,7 +243,7 @@ pub fn render_player_bar(
                                     } else {
                                         "Shuffle queue"
                                     },
-                                    None,
+                                    Some("S"),
                                     is_shuffled,
                                     WebCommand::ToggleShuffle,
                                     cx,
@@ -251,6 +252,7 @@ pub fn render_player_bar(
                                     "btn-prev",
                                     true,
                                     "Previous track",
+                                    Some("Shift+P"),
                                     WebCommand::PrevTrack,
                                     cx,
                                 ))
@@ -271,7 +273,7 @@ pub fn render_player_bar(
                                         .text_color(TidalTheme::text_inverse())
                                         .tooltip(tidal_tooltip(
                                             if is_playing { "Pause" } else { "Play" },
-                                            Some("Space"),
+                                            Some("Space / K"),
                                         ))
                                         .on_click(cx.listener(|this, _, _, _| {
                                             this.controller.send(WebCommand::TogglePlay);
@@ -282,6 +284,7 @@ pub fn render_player_bar(
                                     "btn-next",
                                     false,
                                     "Next track",
+                                    Some("Shift+N"),
                                     WebCommand::NextTrack,
                                     cx,
                                 ))
@@ -292,7 +295,7 @@ pub fn render_player_bar(
                                         _ => "↻",
                                     },
                                     repeat_tooltip,
-                                    None,
+                                    Some("R"),
                                     repeat_mode != RepeatMode::Off,
                                     WebCommand::CycleRepeat,
                                     cx,
@@ -410,9 +413,22 @@ pub fn render_player_bar(
                         ))
                         .child(
                             div()
+                                .id("player-volume-controls")
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
+                                .on_scroll_wheel(cx.listener(
+                                    |this, ev: &ScrollWheelEvent, _, cx| {
+                                    let dy: f32 = match ev.delta {
+                                        ScrollDelta::Lines(p) => p.y,
+                                        ScrollDelta::Pixels(p) => f32::from(p.y),
+                                    };
+                                    if dy.abs() > 0.01 {
+                                        cx.stop_propagation();
+                                        let step = if dy > 0.0 { 5 } else { -5 };
+                                        this.adjust_volume(step, cx);
+                                    }
+                                }))
                                 .child(
                                     div()
                                         .id("btn-mute")
@@ -430,7 +446,7 @@ pub fn render_player_bar(
                                         } else {
                                             TidalTheme::text_secondary()
                                         })
-                                        .tooltip(tidal_tooltip(mute_tooltip, None))
+                                        .tooltip(tidal_tooltip(mute_tooltip, Some("M")))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_mute(cx);
                                         }))
@@ -565,6 +581,7 @@ fn transport_skip_btn(
     id: &'static str,
     is_prev: bool,
     tip: &'static str,
+    shortcut: Option<&'static str>,
     cmd: WebCommand,
     cx: &mut Context<YtmTidalApp>,
 ) -> impl IntoElement {
@@ -596,7 +613,7 @@ fn transport_skip_btn(
         .h(px(38.0))
         .rounded_full()
         .hover(|s| s.bg(TidalTheme::bg_surface_hover()))
-        .tooltip(tidal_tooltip(tip, None))
+        .tooltip(tidal_tooltip(tip, shortcut))
         .on_click(cx.listener(move |this, _, _, _| {
             this.controller.send(cmd.clone());
         }))

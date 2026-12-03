@@ -25,12 +25,24 @@ use crate::time_util::{
 };
 use crate::ui::{content, drawer, feed_view, overlays, player_bar, settings_view, sidebar, topbar};
 use crate::webview::WebController;
+use crate::win_media::WinMediaControls;
 use crate::win_video;
 
 actions!(
     ytm_app,
     [
         TogglePlayPause,
+        NextTrack,
+        PrevTrack,
+        VolumeUp,
+        VolumeDown,
+        ToggleMute,
+        SeekForward,
+        SeekBackward,
+        SeekForwardLarge,
+        SeekBackwardLarge,
+        ToggleShuffle,
+        CycleRepeat,
         FocusSearchBar,
         ToggleWebView,
         NavBack,
@@ -40,8 +52,23 @@ actions!(
 );
 
 pub fn register_app_keybindings(cx: &mut App) {
+    let playback_ctx = Some("YtmApp && !SearchInput");
     cx.bind_keys([
-        KeyBinding::new("space", TogglePlayPause, Some("YtmApp")),
+        KeyBinding::new("space", TogglePlayPause, playback_ctx),
+        KeyBinding::new("k", TogglePlayPause, playback_ctx),
+        KeyBinding::new("shift-n", NextTrack, playback_ctx),
+        KeyBinding::new("ctrl-right", NextTrack, playback_ctx),
+        KeyBinding::new("shift-p", PrevTrack, playback_ctx),
+        KeyBinding::new("ctrl-left", PrevTrack, playback_ctx),
+        KeyBinding::new("up", VolumeUp, playback_ctx),
+        KeyBinding::new("down", VolumeDown, playback_ctx),
+        KeyBinding::new("m", ToggleMute, playback_ctx),
+        KeyBinding::new("right", SeekForward, playback_ctx),
+        KeyBinding::new("left", SeekBackward, playback_ctx),
+        KeyBinding::new("l", SeekForwardLarge, playback_ctx),
+        KeyBinding::new("j", SeekBackwardLarge, playback_ctx),
+        KeyBinding::new("s", ToggleShuffle, playback_ctx),
+        KeyBinding::new("r", CycleRepeat, playback_ctx),
         KeyBinding::new("ctrl-k", FocusSearchBar, None),
         KeyBinding::new("ctrl-shift-w", ToggleWebView, None),
         KeyBinding::new("alt-left", NavBack, None),
@@ -174,6 +201,8 @@ pub struct YtmTidalApp {
     pub progress_hover: Option<(f32, Pixels)>,
     pub volume_hover_active: Arc<AtomicBool>,
     pub volume_hover: Option<(f32, Pixels)>,
+    pub volume_osd_until: Option<Instant>,
+    media_controls: WinMediaControls,
     nav_history: Vec<NavHistoryEntry>,
     nav_idx: Option<usize>,
     /// URL we intentionally navigated WebView to during Back/Forward (do not push as a new entry)
@@ -383,6 +412,8 @@ impl YtmTidalApp {
                                 app.video_fullscreen = false;
                             }
 
+                            app.media_controls.sync(&app.state.player);
+
                             // Trigger startup / missed-schedule Feed refresh once signed in
                             app.check_startup_feed_schedule(cx);
 
@@ -463,6 +494,7 @@ impl YtmTidalApp {
         .detach();
 
         let webview_visible = controller.is_webview_visible();
+        let media_controls = WinMediaControls::new("Riptide", controller.clone());
         let past = Instant::now() - Duration::from_secs(1);
 
         let mut initial_state = BridgeState::default();
@@ -515,6 +547,8 @@ impl YtmTidalApp {
             progress_hover: None,
             volume_hover_active: Arc::new(AtomicBool::new(false)),
             volume_hover: None,
+            volume_osd_until: None,
+            media_controls,
             nav_history: Vec::new(),
             nav_idx: None,
             expected_history_url: None,
@@ -1409,6 +1443,59 @@ impl YtmTidalApp {
             self.controller.send(WebCommand::ToggleMute);
         }
         self.settings.save();
+        self.flash_volume_osd(cx);
+        cx.notify();
+    }
+
+    pub fn adjust_volume(&mut self, delta: i16, cx: &mut Context<Self>) {
+        let current = if self.state.player.is_muted {
+            0i16
+        } else {
+            self.state.player.volume as i16
+        };
+        let next_vol = clamp_volume_delta(current, delta);
+        self.state.player.volume = next_vol;
+        self.state.player.is_muted = next_vol == 0;
+        self.settings.volume = next_vol;
+        self.settings.is_muted = next_vol == 0;
+        self.last_volume_ipc = Instant::now();
+        self.controller.send(WebCommand::SetVolume(next_vol));
+        self.settings.save();
+        self.flash_volume_osd(cx);
+        cx.notify();
+    }
+
+    fn flash_volume_osd(&mut self, cx: &mut Context<Self>) {
+        let deadline = Instant::now() + Duration::from_millis(1200);
+        self.volume_osd_until = Some(deadline);
+        cx.spawn(async move |this, cx| {
+            Timer::after(Duration::from_millis(1250)).await;
+            let _ = this.update(cx, |app, cx| {
+                if app
+                    .volume_osd_until
+                    .is_some_and(|until| Instant::now() >= until)
+                {
+                    app.volume_osd_until = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn is_volume_osd_visible(&self) -> bool {
+        self.volume_osd_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    pub fn seek_by(&mut self, delta_secs: f64, cx: &mut Context<Self>) {
+        if !self.state.player.has_media || self.state.player.duration <= 0.0 {
+            return;
+        }
+        self.state.player.current_time =
+            (self.state.player.current_time + delta_secs).clamp(0.0, self.state.player.duration);
+        self.last_seek_ipc = Instant::now();
+        self.controller.send(WebCommand::SeekBy(delta_secs));
         cx.notify();
     }
 
@@ -1534,12 +1621,96 @@ impl YtmTidalApp {
             || self.new_playlist_desc.read(cx).is_focused(window)
     }
 
-    fn on_toggle_play(&mut self, _: &TogglePlayPause, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.any_input_focused(window, cx)
+    fn can_handle_playback_shortcut(&self, window: &Window, cx: &App) -> bool {
+        !self.any_input_focused(window, cx)
             && !self.show_new_playlist_modal
             && !self.editing_playlist_form
-        {
+    }
+
+    fn on_toggle_play(&mut self, _: &TogglePlayPause, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
             self.controller.send(WebCommand::TogglePlay);
+        }
+    }
+
+    fn on_next_track(&mut self, _: &NextTrack, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.controller.send(WebCommand::NextTrack);
+        }
+    }
+
+    fn on_prev_track(&mut self, _: &PrevTrack, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.controller.send(WebCommand::PrevTrack);
+        }
+    }
+
+    fn on_volume_up(&mut self, _: &VolumeUp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.adjust_volume(5, cx);
+        }
+    }
+
+    fn on_volume_down(&mut self, _: &VolumeDown, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.adjust_volume(-5, cx);
+        }
+    }
+
+    fn on_toggle_mute(&mut self, _: &ToggleMute, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.toggle_mute(cx);
+        }
+    }
+
+    fn on_seek_forward(&mut self, _: &SeekForward, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.seek_by(5.0, cx);
+        }
+    }
+
+    fn on_seek_backward(&mut self, _: &SeekBackward, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.seek_by(-5.0, cx);
+        }
+    }
+
+    fn on_seek_forward_large(
+        &mut self,
+        _: &SeekForwardLarge,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.seek_by(10.0, cx);
+        }
+    }
+
+    fn on_seek_backward_large(
+        &mut self,
+        _: &SeekBackwardLarge,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.seek_by(-10.0, cx);
+        }
+    }
+
+    fn on_toggle_shuffle(
+        &mut self,
+        _: &ToggleShuffle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.controller.send(WebCommand::ToggleShuffle);
+        }
+    }
+
+    fn on_cycle_repeat(&mut self, _: &CycleRepeat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_handle_playback_shortcut(window, cx) {
+            self.controller.send(WebCommand::CycleRepeat);
         }
     }
 
@@ -1586,6 +1757,10 @@ impl YtmTidalApp {
             self.close_context_menu(cx);
         }
     }
+}
+
+fn clamp_volume_delta(current: i16, delta: i16) -> u8 {
+    (current + delta).clamp(0, 100) as u8
 }
 
 pub fn upscale_artwork_url(url: &str) -> String {
@@ -1708,11 +1883,35 @@ impl Render for YtmTidalApp {
         let active_view = self.active_view;
         self.sync_embedded_video_rect(true);
 
+        // Keep keyboard shortcuts active whenever no text field has focus (e.g. after pressing Esc in Search)
+        if !self.focus_handle.is_focused(window) && !self.any_input_focused(window, cx) {
+            window.focus(&self.focus_handle);
+        }
+
         div()
             .relative()
             .key_context("YtmApp")
             .track_focus(&self.focus_handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    if this.any_input_focused(window, cx) {
+                        window.focus(&this.focus_handle);
+                    }
+                }),
+            )
             .on_action(cx.listener(Self::on_toggle_play))
+            .on_action(cx.listener(Self::on_next_track))
+            .on_action(cx.listener(Self::on_prev_track))
+            .on_action(cx.listener(Self::on_volume_up))
+            .on_action(cx.listener(Self::on_volume_down))
+            .on_action(cx.listener(Self::on_toggle_mute))
+            .on_action(cx.listener(Self::on_seek_forward))
+            .on_action(cx.listener(Self::on_seek_backward))
+            .on_action(cx.listener(Self::on_seek_forward_large))
+            .on_action(cx.listener(Self::on_seek_backward_large))
+            .on_action(cx.listener(Self::on_toggle_shuffle))
+            .on_action(cx.listener(Self::on_cycle_repeat))
             .on_action(cx.listener(Self::on_focus_search))
             .on_action(cx.listener(Self::on_toggle_webview))
             .on_action(cx.listener(Self::on_nav_back))
@@ -1817,5 +2016,37 @@ mod tests {
             "https://music.youtube.com/watch?v=abc&list=PLxyz",
             "https://music.youtube.com/playlist?list=PLxyz",
         ));
+    }
+
+    #[test]
+    fn clamps_volume_delta_steps() {
+        assert_eq!(clamp_volume_delta(50, 5), 55);
+        assert_eq!(clamp_volume_delta(98, 5), 100);
+        assert_eq!(clamp_volume_delta(0, 5), 5);
+        assert_eq!(clamp_volume_delta(3, -5), 0);
+        assert_eq!(clamp_volume_delta(0, -5), 0);
+    }
+
+    #[test]
+    fn app_keybinding_predicates_and_keystrokes_parse() {
+        let playback_ctx = Some("YtmApp && !SearchInput");
+        let bindings = [
+            KeyBinding::new("space", TogglePlayPause, playback_ctx),
+            KeyBinding::new("k", TogglePlayPause, playback_ctx),
+            KeyBinding::new("shift-n", NextTrack, playback_ctx),
+            KeyBinding::new("ctrl-right", NextTrack, playback_ctx),
+            KeyBinding::new("shift-p", PrevTrack, playback_ctx),
+            KeyBinding::new("ctrl-left", PrevTrack, playback_ctx),
+            KeyBinding::new("up", VolumeUp, playback_ctx),
+            KeyBinding::new("down", VolumeDown, playback_ctx),
+            KeyBinding::new("m", ToggleMute, playback_ctx),
+            KeyBinding::new("right", SeekForward, playback_ctx),
+            KeyBinding::new("left", SeekBackward, playback_ctx),
+            KeyBinding::new("l", SeekForwardLarge, playback_ctx),
+            KeyBinding::new("j", SeekBackwardLarge, playback_ctx),
+            KeyBinding::new("s", ToggleShuffle, playback_ctx),
+            KeyBinding::new("r", CycleRepeat, playback_ctx),
+        ];
+        assert_eq!(bindings.len(), 15);
     }
 }

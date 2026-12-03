@@ -115,7 +115,7 @@ const BRIDGE_JS: &str = include_str!("bridge.js");
 const FEED_COLLECTOR_JS: &str = include_str!("feed_collector.js");
 
 #[cfg(target_os = "windows")]
-const WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+const WEBVIEW_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
      --autoplay-policy=no-user-gesture-required \
      --disable-background-timer-throttling \
      --disable-renderer-backgrounding \
@@ -573,15 +573,32 @@ fn route_slug(route: Route) -> &'static str {
 fn dispatch_js_command(webview: &WebView, cmd: WebCommand) {
     let script = match cmd {
         WebCommand::TogglePlay => "window.__ytmMask?.togglePlay();".to_string(),
+        WebCommand::Play => "window.__ytmMask?.play();".to_string(),
+        WebCommand::Pause => "window.__ytmMask?.pause();".to_string(),
+        WebCommand::Stop => "window.__ytmMask?.stop();".to_string(),
         WebCommand::NextTrack => "window.__ytmMask?.next();".to_string(),
         WebCommand::PrevTrack => "window.__ytmMask?.prev();".to_string(),
         WebCommand::Seek(frac) => format!("window.__ytmMask?.seek({frac:.6});"),
+        WebCommand::SeekSeconds(secs) => format!("window.__ytmMask?.seekSeconds({secs:.3});"),
+        WebCommand::SeekBy(delta) => format!("window.__ytmMask?.seekBy({delta:.3});"),
         WebCommand::SetVolume(vol) => format!("window.__ytmMask?.setVolume({vol});"),
         WebCommand::ToggleMute => "window.__ytmMask?.toggleMute();".to_string(),
         WebCommand::ToggleLike => "window.__ytmMask?.toggleLike();".to_string(),
         WebCommand::ToggleDislike => "window.__ytmMask?.toggleDislike();".to_string(),
         WebCommand::ToggleShuffle => "window.__ytmMask?.toggleShuffle();".to_string(),
+        WebCommand::SetShuffle(enabled) => format!(
+            "window.__ytmMask?.setShuffle({});",
+            if enabled { "true" } else { "false" }
+        ),
         WebCommand::CycleRepeat => "window.__ytmMask?.cycleRepeat();".to_string(),
+        WebCommand::SetRepeatMode(mode) => {
+            let slug = match mode {
+                crate::protocol::RepeatMode::Off => "off",
+                crate::protocol::RepeatMode::All => "all",
+                crate::protocol::RepeatMode::One => "one",
+            };
+            format!("window.__ytmMask?.setRepeatMode({});", js_str(slug))
+        }
         WebCommand::SetPlaybackMode(mode) => {
             let slug = match mode {
                 crate::protocol::PlaybackMode::Song => "song",

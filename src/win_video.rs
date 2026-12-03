@@ -1,7 +1,7 @@
 use crate::protocol::VideoRect;
 
 #[cfg(target_os = "windows")]
-fn find_own_window_by_title(title: &str) -> isize {
+pub(crate) fn find_own_window_by_title(title: &str) -> isize {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
 

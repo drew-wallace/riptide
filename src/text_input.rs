@@ -225,6 +225,7 @@ impl SearchInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.stop_propagation();
         window.focus(&self.focus_handle);
         self.is_selecting = true;
         if event.modifiers.shift {

@@ -11,6 +11,7 @@ mod time_util;
 mod ui;
 mod webview;
 mod win_icon;
+mod win_media;
 mod win_video;
 
 use std::sync::Arc;
@@ -27,6 +28,8 @@ use crate::text_input::register_search_keybindings;
 use crate::webview::spawn_ytm_webview;
 
 fn main() {
+    win_media::init_process_app_id("Riptide.YouTubeMusic");
+
     let (controller, event_rx) =
         spawn_ytm_webview().expect("failed to initialize underlying YouTube Music WebView");
     let shutdown_ctrl = controller.clone();
