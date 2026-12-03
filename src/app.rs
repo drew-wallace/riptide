@@ -323,6 +323,7 @@ impl YtmTidalApp {
                                 new_state.page_ready = app.state.page_ready;
                                 new_state.has_more = app.state.has_more;
                                 new_state.route = app.state.route;
+                                new_state.page_heading = app.state.page_heading.clone();
                             }
 
                             let prev_url = app.state.url.clone();
@@ -1620,6 +1621,11 @@ fn browse_key_from_url(url: &str) -> Option<String> {
         let id = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
         if !id.is_empty() {
             return Some(id.to_string());
+        }
+    } else if let Some(rest) = path.strip_prefix('@') {
+        let handle = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+        if !handle.is_empty() {
+            return Some(format!("@{}", handle.to_lowercase()));
         }
     } else if let Some(rest) = path.strip_prefix("browse/") {
         let id = rest.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');

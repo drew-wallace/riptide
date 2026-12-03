@@ -15,6 +15,7 @@ pub enum Route {
     Playlist,
     Album,
     Artist,
+    TopSongs,
     Other,
 }
 
@@ -32,6 +33,7 @@ impl Route {
             Route::Playlist => "Playlist",
             Route::Album => "Album",
             Route::Artist => "Artist",
+            Route::TopSongs => "Top Songs",
             Route::Other => "Browse",
         }
     }
@@ -65,6 +67,10 @@ impl Route {
             Route::Playlist => (
                 "This playlist has no tracks yet",
                 "Add songs from search or suggestions to populate this playlist.",
+            ),
+            Route::TopSongs => (
+                "No top songs available",
+                "This artist doesn't have any top songs listed on YouTube Music yet.",
             ),
             _ => (
                 "Nothing to show here yet",
@@ -407,6 +413,10 @@ pub struct ContentShelf {
     pub subtitle: String,
     pub kind: ShelfKind,
     pub items: Vec<MediaItem>,
+    pub more_id: Option<String>,
+    pub more_label: String,
+    pub more_href: Option<String>,
+    pub more_is_footer: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -482,6 +492,7 @@ pub struct BridgeState {
     pub bridge_session_id: String,
     pub url: String,
     pub page_title: String,
+    pub page_heading: String,
     pub route: Route,
     pub is_loading: bool,
     pub page_ready: bool,
@@ -708,5 +719,37 @@ mod tests {
         assert_eq!(payload.releases.len(), 1);
         assert_eq!(payload.releases[0].year, Some(2026));
         assert!(payload.releases[0].is_latest);
+    }
+
+    #[test]
+    fn deserializes_top_songs_route_and_shelf_more_button() {
+        let json = r#"{
+            "connected": true,
+            "page_ready": true,
+            "url": "https://music.youtube.com/playlist?list=OLAK5uy_abc",
+            "page_heading": "Top songs",
+            "route": "top_songs",
+            "shelves": [{
+                "title": "Top songs",
+                "kind": "list",
+                "more_id": "act-99",
+                "more_label": "Show all",
+                "more_href": "playlist?list=OLAK5uy_abc",
+                "more_is_footer": true,
+                "items": []
+            }]
+        }"#;
+        let state: BridgeState = serde_json::from_str(json).expect("valid top songs state");
+        assert_eq!(state.route, Route::TopSongs);
+        assert_eq!(state.route.label(), "Top Songs");
+        assert_eq!(state.page_heading, "Top songs");
+        assert_eq!(state.shelves.len(), 1);
+        assert_eq!(state.shelves[0].more_id.as_deref(), Some("act-99"));
+        assert_eq!(state.shelves[0].more_label, "Show all");
+        assert_eq!(
+            state.shelves[0].more_href.as_deref(),
+            Some("playlist?list=OLAK5uy_abc")
+        );
+        assert!(state.shelves[0].more_is_footer);
     }
 }

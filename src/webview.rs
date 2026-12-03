@@ -565,6 +565,7 @@ fn route_slug(route: Route) -> &'static str {
         Route::Playlist => "playlist",
         Route::Album => "album",
         Route::Artist => "artist",
+        Route::TopSongs => "top_songs",
         Route::Other => "home",
     }
 }

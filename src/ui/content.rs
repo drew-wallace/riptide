@@ -17,7 +17,21 @@ pub fn render_content(
     let state = &app.state;
     let has_content = !state.shelves.is_empty() || state.header.is_some();
     let has_more = state.has_more;
-    let route_label = state.route.label();
+    let use_page_heading = !state.page_heading.is_empty()
+        && matches!(
+            state.route,
+            Route::TopSongs
+                | Route::Other
+                | Route::Explore
+                | Route::Artist
+                | Route::Playlist
+                | Route::Album
+        );
+    let route_label: SharedString = if use_page_heading {
+        state.page_heading.clone().into()
+    } else {
+        state.route.label().into()
+    };
     let scroll_y = (-f32::from(app.content_scroll.offset().y)).max(0.0);
     let viewport_h = f32::from(window.viewport_size().height).max(600.0);
 
@@ -44,11 +58,17 @@ pub fn render_content(
             } else {
                 48.0
             };
+            let has_header_more = shelf.more_id.is_some() && !shelf.more_is_footer;
+            let has_footer_more = shelf.more_id.is_some() && shelf.more_is_footer;
+            let has_shelf_header =
+                !shelf.title.is_empty() || !shelf.subtitle.is_empty() || has_header_more;
+            let header_h = if has_shelf_header { 42.0 } else { 0.0 };
+            let footer_h = if has_footer_more { 44.0 } else { 0.0 };
             est_y += match shelf.kind {
-                ShelfKind::List => 90.0 + shelf.items.len() as f32 * row_h,
+                ShelfKind::List => header_h + 48.0 + shelf.items.len() as f32 * row_h + footer_h,
                 ShelfKind::Grid => {
                     let rows = (shelf.items.len() as f32 / 5.0).ceil().max(1.0);
-                    70.0 + rows * 280.0
+                    header_h + 28.0 + rows * 280.0 + footer_h
                 }
             };
             render_shelf(shelf_idx, shelf, shelf_top_y, scroll_y, viewport_h, cx)
@@ -450,44 +470,160 @@ fn render_shelf(
     let title = shelf.title.clone();
     let subtitle = shelf.subtitle.clone();
     let kind = shelf.kind;
+    let more_id = shelf.more_id.clone();
+    let more_label = if shelf.more_label.is_empty() {
+        "Show more".to_string()
+    } else {
+        shelf.more_label.clone()
+    };
+    let has_header_more = more_id.is_some() && !shelf.more_is_footer;
+    let has_footer_more = more_id.is_some() && shelf.more_is_footer;
+    let has_shelf_header = !title.is_empty() || !subtitle.is_empty() || has_header_more;
+    let table_top_offset = if has_shelf_header { 72.0 } else { 36.0 };
 
     div()
         .flex()
         .flex_col()
         .gap_3p5()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .when(!subtitle.is_empty(), |el| {
-                    el.child(
+        .when(has_shelf_header, |el| {
+            let title_more_id = more_id.clone();
+            let header_more_id = more_id.clone();
+            let header_more_label = more_label.clone();
+            let title_for_tip = title.clone();
+            el.child(
+                div()
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .gap_4()
+                    .child(
                         div()
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(TidalTheme::text_muted())
-                            .child(subtitle.to_uppercase()),
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .when(!subtitle.is_empty(), |sub_el| {
+                                sub_el.child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(TidalTheme::text_muted())
+                                        .child(subtitle.to_uppercase()),
+                                )
+                            })
+                            .when(!title.is_empty(), |t_el| {
+                                if let Some(mid) = title_more_id {
+                                    t_el.child(
+                                        div()
+                                            .id(("shelf-title", shelf_idx))
+                                            .cursor_pointer()
+                                            .text_lg()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(TidalTheme::text_primary())
+                                            .hover(|s| s.text_color(TidalTheme::accent()))
+                                            .on_click(cx.listener(move |this, _, _, _| {
+                                                this.controller
+                                                    .send(WebCommand::ClickItem(mid.clone()));
+                                            }))
+                                            .child(title.clone()),
+                                    )
+                                } else {
+                                    t_el.child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(TidalTheme::text_primary())
+                                            .child(title.clone()),
+                                    )
+                                }
+                            }),
                     )
-                })
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(TidalTheme::text_primary())
-                        .child(title),
-                ),
-        )
+                    .when(has_header_more, |hdr_el| {
+                        if let Some(mid) = header_more_id {
+                            let tip = if title_for_tip.is_empty() {
+                                header_more_label.clone()
+                            } else {
+                                format!("View all {title_for_tip}")
+                            };
+                            hdr_el.child(
+                                div()
+                                    .id(("shelf-more-hdr", shelf_idx))
+                                    .cursor_pointer()
+                                    .px_3p5()
+                                    .py_1()
+                                    .rounded(px(16.0))
+                                    .bg(TidalTheme::bg_surface())
+                                    .border_1()
+                                    .border_color(TidalTheme::border_default())
+                                    .hover(|s| {
+                                        s.bg(TidalTheme::bg_surface_hover())
+                                            .border_color(TidalTheme::accent())
+                                            .text_color(TidalTheme::accent())
+                                    })
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(TidalTheme::text_secondary())
+                                    .tooltip(tidal_tooltip(tip, None))
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        this.controller
+                                            .send(WebCommand::ClickItem(mid.clone()));
+                                    }))
+                                    .child(header_more_label),
+                            )
+                        } else {
+                            hdr_el
+                        }
+                    }),
+            )
+        })
         .child(match kind {
             ShelfKind::Grid => render_card_grid(shelf_idx, &shelf.items, cx).into_any_element(),
             ShelfKind::List => render_track_table(
                 shelf_idx,
                 &shelf.items,
-                shelf_top_y + 72.0,
+                shelf_top_y + table_top_offset,
                 scroll_y,
                 viewport_h,
                 cx,
             )
             .into_any_element(),
+        })
+        .when(has_footer_more, |el| {
+            if let Some(mid) = more_id {
+                let tip = if shelf.title.is_empty() {
+                    more_label.clone()
+                } else {
+                    format!("View all {}", shelf.title)
+                };
+                el.child(
+                    div().flex().items_center().pt_0p5().child(
+                        div()
+                            .id(("shelf-more-ftr", shelf_idx))
+                            .cursor_pointer()
+                            .px_4()
+                            .py_1p5()
+                            .rounded(px(18.0))
+                            .bg(TidalTheme::bg_surface())
+                            .border_1()
+                            .border_color(TidalTheme::border_default())
+                            .hover(|s| {
+                                s.bg(TidalTheme::bg_surface_hover())
+                                    .border_color(TidalTheme::accent())
+                                    .text_color(TidalTheme::accent())
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(TidalTheme::text_primary())
+                            .tooltip(tidal_tooltip(tip, None))
+                            .on_click(cx.listener(move |this, _, _, _| {
+                                this.controller
+                                    .send(WebCommand::ClickItem(mid.clone()));
+                            }))
+                            .child(more_label),
+                    ),
+                )
+            } else {
+                el
+            }
         })
         .into_any_element()
 }

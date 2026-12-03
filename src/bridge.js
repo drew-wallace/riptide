@@ -29,6 +29,7 @@
   let spaNavToken = 0;
   let releaseOpToken = 0;
   let lastYtNavEventAt = 0;
+  let pendingShelfNav = null;
   const bridgeSessionId =
     Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36);
 
@@ -295,7 +296,8 @@
     return (
       path.startsWith("playlist") ||
       path.startsWith("browse/") ||
-      path.startsWith("channel/")
+      path.startsWith("channel/") ||
+      path.startsWith("@")
     );
   }
 
@@ -711,11 +713,121 @@
       if (path.startsWith("/browse/mpreb") || path.startsWith("/browse/ol") || path.startsWith("/album")) {
         return "album";
       }
-      if (path.startsWith("/channel/") || path.startsWith("/browse/uc")) return "artist";
+      if (path.startsWith("/channel/") || path.startsWith("/browse/uc") || path.startsWith("/@")) {
+        return "artist";
+      }
       return "other";
     } catch (_) {
       return "other";
     }
+  }
+
+  function extractPageHeading(root) {
+    if (!root) return "";
+    const headerEl = Array.from(root.querySelectorAll("ytmusic-header-renderer")).find(
+      el => !el.hasAttribute("hidden") && !el.closest("ytmusic-player-page")
+    );
+    if (!headerEl) return "";
+    return cleanText(headerEl.querySelector("h1, .title, yt-formatted-string.title"));
+  }
+
+  function isTopSongsTitle(title) {
+    const t = String(title || "")
+      .replace(/\s*-\s*youtube music$/i, "")
+      .trim()
+      .toLowerCase();
+    return t === "top songs" || t === "songs" || t.includes("top songs");
+  }
+
+  function isSimpleHeaderBrowsePage(root, header, pageHeading) {
+    if (header || !root) return false;
+    if (root.querySelector("ytmusic-two-column-browse-results-renderer")) return false;
+    if (
+      root.querySelector(
+        "ytmusic-responsive-header-renderer:not([hidden]), ytmusic-detail-header-renderer:not([hidden]), ytmusic-editable-playlist-detail-header-renderer:not([hidden])"
+      )
+    ) {
+      return false;
+    }
+    return !!pageHeading;
+  }
+
+  function isOlakPlaylistUrl(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      if (!u.pathname.toLowerCase().startsWith("/playlist")) return false;
+      const list = (u.searchParams.get("list") || "").toUpperCase();
+      return list.startsWith("OLAK");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getMatchingPendingShelfNav(urlStr) {
+    if (!pendingShelfNav || Date.now() - pendingShelfNav.ts > 8000) {
+      return null;
+    }
+    const key = normalizeEndpointKey(urlStr);
+    if (key && pendingShelfNav.key && key === pendingShelfNav.key) {
+      return pendingShelfNav;
+    }
+    return null;
+  }
+
+  function refineRouteFromDom(urlStr, baseRoute, root, header, pageHeading) {
+    if (baseRoute === "playlist") {
+      if (header && header.kind === "ALBUM") {
+        return "album";
+      }
+      if (isSimpleHeaderBrowsePage(root, header, pageHeading)) {
+        if (isTopSongsTitle(pageHeading)) {
+          return "top_songs";
+        }
+        return "other";
+      }
+      if (!header && !pageHeading) {
+        const pending = getMatchingPendingShelfNav(urlStr);
+        if (pending && pending.route) {
+          return pending.route;
+        }
+        if (isOlakPlaylistUrl(urlStr) && isTopSongsTitle(document.title)) {
+          return "top_songs";
+        }
+      }
+    }
+    return baseRoute;
+  }
+
+  function cacheCanonicalArtistHandleEndpoint(urlStr, root) {
+    try {
+      const u = new URL(urlStr);
+      if (!u.pathname.startsWith("/@")) return;
+      const handleKey = normalizeEndpointKey(urlStr);
+      if (!handleKey || endpointCache.has(handleKey)) return;
+
+      let channelId = "";
+      const canonical = document.querySelector("link[rel='canonical'][href]");
+      if (canonical) {
+        const m = (canonical.getAttribute("href") || "").match(/\/channel\/(UC[A-Za-z0-9_-]+)/);
+        if (m) channelId = m[1];
+      }
+      if (!channelId && root) {
+        const d = root.data || (root.__data && root.__data.data) || root.__data;
+        const canonUrl =
+          d &&
+          d.microformat &&
+          d.microformat.microformatDataRenderer &&
+          d.microformat.microformatDataRenderer.urlCanonical;
+        if (typeof canonUrl === "string") {
+          const m = canonUrl.match(/\/channel\/(UC[A-Za-z0-9_-]+)/);
+          if (m) channelId = m[1];
+        }
+      }
+      if (channelId) {
+        const ep = buildBrowseEndpoint(channelId);
+        if (ep) cacheEndpoint(urlStr, ep);
+      }
+    } catch (_) {}
   }
 
   function isPlayerPageOpen() {
@@ -747,7 +859,7 @@
       );
 
       if (responses.length > 0) {
-        if (route === "playlist" || route === "album") {
+        if (route === "playlist" || route === "album" || route === "top_songs") {
           for (let i = responses.length - 1; i >= 0; i--) {
             if (
               responses[i].querySelector(
@@ -774,7 +886,7 @@
   }
 
   function maybeAutoHydratePlaylist(route, url) {
-    if (route !== "playlist") return;
+    if (route !== "playlist" || isOlakPlaylistUrl(url)) return;
     const token = ++playlistHydrationToken;
     let steps = 0;
 
@@ -786,6 +898,12 @@
       const root = getActiveBrowseRoot("playlist");
       if (!root) {
         setTimeout(step, 500);
+        return;
+      }
+
+      const hdr = extractHeader(root);
+      const heading = extractPageHeading(root);
+      if (refineRouteFromDom(url, "playlist", root, hdr, heading) !== "playlist") {
         return;
       }
 
@@ -1571,7 +1689,123 @@
     };
   }
 
-  function extractShelvesFromContainer(root, route, insidePlayerPage = false) {
+  function extractShelfMoreAction(shelf, tag, allowHiddenAncestor = false) {
+    const empty = {
+      more_id: null,
+      more_label: "",
+      more_href: null,
+      more_is_footer: false,
+    };
+    if (!shelf) return empty;
+
+    if (tag === "ytmusic-shelf-renderer") {
+      const moreContainers = [
+        shelf.querySelector(":scope > .more-button, .more-button"),
+        shelf.querySelector(":scope > #bottom-button, #bottom-button"),
+        shelf.querySelector(":scope > .bottom-text, yt-formatted-string.bottom-text"),
+      ].filter(Boolean);
+
+      for (const box of moreContainers) {
+        if (box.hasAttribute("hidden")) continue;
+        if (!allowHiddenAncestor && isHiddenEl(box)) continue;
+        const anchor = box.querySelector("a.yt-simple-endpoint[href], a[href]");
+        const btn = box.querySelector("button");
+        const target = btn || anchor;
+        if (!target || target.hasAttribute("hidden")) continue;
+        if (!allowHiddenAncestor && isHiddenEl(target)) continue;
+
+        const label =
+          cleanText(btn || anchor || box) ||
+          (target.getAttribute && target.getAttribute("aria-label")) ||
+          "Show more";
+        let href = anchor ? anchor.getAttribute("href") : null;
+        const data = shelf.data || (shelf.__data && shelf.__data.data) || shelf.__data;
+        const ep =
+          (anchor && anchor.data && anchor.data.navigationEndpoint) ||
+          (data && data.bottomEndpoint) ||
+          (data &&
+            data.moreContentButton &&
+            data.moreContentButton.buttonRenderer &&
+            data.moreContentButton.buttonRenderer.navigationEndpoint);
+        if (!href && ep) href = hrefFromEndpoint(ep);
+        if (href && ep) cacheEndpoint(href, ep);
+        const clean = href ? cleanHrefPath(href) : null;
+
+        return {
+          more_id: registerAction(target),
+          more_label: label,
+          more_href: clean && isBrowsePath(clean) ? clean : null,
+          more_is_footer: true,
+        };
+      }
+
+      const titleAnchor = shelf.querySelector(
+        ".header .title a.yt-simple-endpoint[href], h2.title a.yt-simple-endpoint[href]"
+      );
+      if (
+        titleAnchor &&
+        !titleAnchor.hasAttribute("hidden") &&
+        (allowHiddenAncestor || !isHiddenEl(titleAnchor))
+      ) {
+        const clean = cleanHrefPath(titleAnchor.getAttribute("href"));
+        if (clean && isBrowsePath(clean)) {
+          const data = shelf.data || (shelf.__data && shelf.__data.data) || shelf.__data;
+          const ep =
+            (titleAnchor.data && titleAnchor.data.navigationEndpoint) ||
+            (data && data.bottomEndpoint) ||
+            (data &&
+              data.title &&
+              data.title.runs &&
+              data.title.runs[0] &&
+              data.title.runs[0].navigationEndpoint);
+          if (ep) cacheEndpoint(clean, ep);
+          return {
+            more_id: registerAction(titleAnchor),
+            more_label: "Show all",
+            more_href: clean,
+            more_is_footer: true,
+          };
+        }
+      }
+    }
+
+    if (tag === "ytmusic-carousel-shelf-renderer") {
+      const headerMore = shelf.querySelector(
+        "ytmusic-carousel-shelf-basic-header-renderer #more-content-button"
+      );
+      if (
+        headerMore &&
+        !headerMore.hasAttribute("hidden") &&
+        (allowHiddenAncestor || !isHiddenEl(headerMore))
+      ) {
+        const target = headerMore.querySelector("button, a.yt-simple-endpoint[href], a[href]");
+        if (target && !target.hasAttribute("hidden") && (allowHiddenAncestor || !isHiddenEl(target))) {
+          const label =
+            cleanText(target) ||
+            (target.getAttribute && target.getAttribute("aria-label")) ||
+            "More";
+          const titleAnchor = shelf.querySelector(
+            "ytmusic-carousel-shelf-basic-header-renderer .title a.yt-simple-endpoint[href]"
+          );
+          const rawHref =
+            (target.getAttribute && target.getAttribute("href")) ||
+            (titleAnchor && titleAnchor.getAttribute("href")) ||
+            null;
+          const clean = rawHref ? cleanHrefPath(rawHref) : null;
+          return {
+            more_id: registerAction(target),
+            more_label: label,
+            more_href: clean && isBrowsePath(clean) ? clean : null,
+            more_is_footer: false,
+          };
+        }
+      }
+    }
+
+    return empty;
+  }
+
+  function extractShelvesFromContainer(root, route, insidePlayerPage = false, pageHeading = "") {
     if (!root) return [];
     const shelves = [];
     const seenNodes = new Set();
@@ -1608,6 +1842,9 @@
       );
       const title = cleanText(titleEl);
       const subtitle = cleanText(subtitleEl);
+      const moreAction = insidePlayerPage
+        ? { more_id: null, more_label: "", more_href: null, more_is_footer: false }
+        : extractShelfMoreAction(shelf, tag, allowHiddenAncestor);
 
       if (tag === "ytmusic-card-shelf-renderer" || tag === "ytmusic-music-card-shelf-renderer") {
         const cardTitle = cleanText(
@@ -1663,6 +1900,10 @@
             subtitle: "",
             kind: "list",
             items,
+            more_id: null,
+            more_label: "",
+            more_href: null,
+            more_is_footer: false,
           });
         }
         continue;
@@ -1690,11 +1931,14 @@
               subtitle,
               kind: "list",
               items,
+              ...moreAction,
             });
           }
         }
         continue;
       }
+
+      const hasDedicatedPageHeading = !insidePlayerPage && !!pageHeading;
 
       if (twoRows.length > 0) {
         const items = [];
@@ -1703,25 +1947,36 @@
           if (item) items.push(item);
         }
         if (items.length > 0) {
+          const fallbackTitle = hasDedicatedPageHeading
+            ? ""
+            : route === "library_playlists"
+              ? "Your Playlists"
+              : "Featured";
           shelves.push({
-            title: title || (route === "library_playlists" ? "Your Playlists" : "Featured"),
+            title: title || fallbackTitle,
             subtitle,
             kind: "grid",
             items,
+            ...moreAction,
           });
         }
       } else if (listRows.length > 0) {
+        const maxRows =
+          route === "top_songs" || tag === "ytmusic-playlist-shelf-renderer" ? 500 : 120;
         const items = [];
-        for (const el of listRows.slice(0, 120)) {
+        for (const el of listRows.slice(0, maxRows)) {
           const item = parseListItem(el, allowHiddenAncestor);
           if (item) items.push(item);
         }
         if (items.length > 0) {
+          const fallbackTitle =
+            route === "top_songs" || hasDedicatedPageHeading ? "" : "Tracks";
           shelves.push({
-            title: title || "Tracks",
+            title: title || fallbackTitle,
             subtitle,
             kind: "list",
             items,
+            ...moreAction,
           });
         }
       }
@@ -2326,13 +2581,19 @@
       lastTrackedUrl = url;
       lastUrlChangedAt = Date.now();
       const newRoute = inferRoute(url);
-      if (newRoute === "playlist") {
+      if (newRoute === "playlist" && !isOlakPlaylistUrl(url)) {
         maybeAutoHydratePlaylist(newRoute, url);
       }
     }
 
-    const route = inferRoute(url);
-    const root = getActiveBrowseRoot(route);
+    const baseRoute = inferRoute(url);
+    const root = getActiveBrowseRoot(baseRoute);
+    cacheCanonicalArtistHandleEndpoint(url, root);
+    const header = extractHeader(root);
+    const rawPageHeading = extractPageHeading(root);
+    const route = refineRouteFromDom(url, baseRoute, root, header, rawPageHeading);
+    const pendingMatch = !rawPageHeading ? getMatchingPendingShelfNav(url) : null;
+    const pageHeading = rawPageHeading || (pendingMatch && pendingMatch.heading) || "";
     const progressEl = document.querySelector("yt-page-navigation-progress");
     const isLoading = !!(
       progressEl &&
@@ -2340,8 +2601,7 @@
       Number(progressEl.getAttribute("aria-valuenow") || 0) > 0 &&
       Number(progressEl.getAttribute("aria-valuenow") || 0) < 100
     );
-    const shelves = extractShelvesFromContainer(root, route, false);
-    const header = extractHeader(root);
+    const shelves = extractShelvesFromContainer(root, route, false, pageHeading);
     const emptyState = shelves.length === 0 && !header ? extractEmptyState(root) : null;
 
     return {
@@ -2349,6 +2609,7 @@
       bridge_session_id: bridgeSessionId,
       url,
       page_title: document.title || "YouTube Music",
+      page_heading: pageHeading,
       route,
       is_loading: isLoading,
       page_ready: detectPageReady(root, isLoading, route, shelves.length, !!emptyState),
@@ -3369,17 +3630,56 @@
       const el = registry.get(id);
       if (el) {
         const prevUrl = window.location.href;
+        const clickedAt = Date.now();
         const isActionControl = !!(
           el.closest &&
           el.closest(
             "ytmusic-play-button-renderer, ytmusic-like-button-renderer, ytmusic-menu-renderer, ytmusic-subscribe-button-renderer, yt-confirm-dialog-renderer, ytmusic-chip-cloud-chip-renderer"
           )
         );
+        const isCarouselMore = !!(el.closest && el.closest("#more-content-button"));
+        const shelfMoreBox =
+          el.closest && el.closest(".more-button, #bottom-button, yt-formatted-string.bottom-text");
         const container =
           (el.closest &&
             el.closest("ytmusic-two-row-item-renderer, ytmusic-responsive-list-item-renderer")) ||
+          shelfMoreBox ||
+          (el.closest && el.closest("a[href]")) ||
           el;
-        const cleanHref = isActionControl ? "" : cleanHrefPath(extractEndpointHref(container));
+        const cleanHref =
+          isActionControl || isCarouselMore ? "" : cleanHrefPath(extractEndpointHref(container));
+
+        // Track shelf "Show all" / "More" navigation so loading state uses the right route & heading
+        if (shelfMoreBox || isCarouselMore || (el.closest && el.closest(".header .title a[href], h2.title a[href]"))) {
+          const shelfEl =
+            el.closest && el.closest("ytmusic-shelf-renderer, ytmusic-carousel-shelf-renderer");
+          const shelfTitle = shelfEl
+            ? cleanText(
+                shelfEl.querySelector(
+                  "ytmusic-carousel-shelf-basic-header-renderer .title, .header .title, h2.title, #header .title"
+                )
+              )
+            : "";
+          let hintHref = cleanHref;
+          if (!hintHref && shelfEl) {
+            const titleLink = shelfEl.querySelector(
+              "ytmusic-carousel-shelf-basic-header-renderer .title a[href], .header .title a[href], h2.title a[href]"
+            );
+            if (titleLink) hintHref = cleanHrefPath(titleLink.getAttribute("href"));
+          }
+          if (hintHref && isBrowsePath(hintHref)) {
+            pendingShelfNav = {
+              key: normalizeEndpointKey(hintHref),
+              route: isTopSongsTitle(shelfTitle)
+                ? "top_songs"
+                : hintHref.toLowerCase().startsWith("playlist")
+                  ? "other"
+                  : null,
+              heading: shelfTitle,
+              ts: Date.now(),
+            };
+          }
+        }
 
         // If clicking a browse item from inside the player page (e.g. Related tab), close player overlay
         if (cleanHref && isBrowsePath(cleanHref) && el.closest && el.closest("ytmusic-player-page")) {
@@ -3390,11 +3690,15 @@
 
         if (cleanHref && isBrowsePath(cleanHref)) {
           setTimeout(() => {
-            if (window.location.href === prevUrl) {
+            if (
+              window.location.href === prevUrl &&
+              lastYtNavEventAt < clickedAt &&
+              !isNavProgressActive()
+            ) {
               const full = "https://music.youtube.com/" + cleanHref;
               spaNavigateEndpoint(endpointForUrl(full), full);
             }
-          }, 300);
+          }, 350);
         }
         scheduleSync(200);
         setTimeout(() => sendState(true), 600);
@@ -3971,10 +4275,24 @@
       window.location.reload();
     },
     scrollMore() {
-      window.scrollBy({ top: 1400, behavior: "smooth" });
+      const root = getActiveBrowseRoot(inferRoute(window.location.href));
+      const cont =
+        root &&
+        Array.from(root.querySelectorAll("ytmusic-continuation-item-renderer")).find(
+          el => !isHiddenEl(el) && !el.closest("ytmusic-player-page")
+        );
+      if (cont) {
+        try {
+          cont.scrollIntoView({ block: "end", behavior: "instant" });
+        } catch (_) {}
+      }
       const scroller = document.querySelector("ytmusic-app-layout");
-      if (scroller) scroller.scrollTop += 1400;
+      if (scroller) {
+        scroller.scrollTop = Math.max(scroller.scrollTop + 1400, scroller.scrollHeight);
+      }
+      window.scrollTo(0, Math.max(window.scrollY + 1400, document.documentElement.scrollHeight));
       setTimeout(() => sendState(true), 700);
+      setTimeout(() => sendState(true), 1400);
     },
     requestQueue() {
       openPlayerTab("up next");
