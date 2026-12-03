@@ -842,9 +842,161 @@
     };
   }
 
+  function parseClockTime(raw) {
+    if (!raw || typeof raw !== "string") return null;
+    const parts = raw
+      .trim()
+      .split(":")
+      .map(p => Number(p));
+    if (parts.length < 2 || parts.length > 3 || parts.some(n => !Number.isFinite(n) || n < 0)) {
+      return null;
+    }
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+
+  function getPlayerApi(bar) {
+    const mp = document.querySelector("#movie_player");
+    const playerEl = document.querySelector("ytmusic-player");
+    const candidates = [
+      mp,
+      bar && (bar.playerApi || bar.playerApi_),
+      playerEl && (playerEl.playerApi || playerEl.playerApi_),
+    ];
+    for (const c of candidates) {
+      if (
+        c &&
+        (typeof c.getDuration === "function" ||
+          typeof c.getProgressState === "function" ||
+          typeof c.getVolume === "function")
+      ) {
+        return c;
+      }
+    }
+    return mp || null;
+  }
+
+  function readPlayerBarTiming(bar) {
+    if (!bar) return null;
+
+    const timeInfo = bar.querySelector(".time-info");
+    if (timeInfo) {
+      const text = cleanText(timeInfo);
+      const slash = text.indexOf("/");
+      if (slash !== -1) {
+        const cur = parseClockTime(text.slice(0, slash));
+        const dur = parseClockTime(text.slice(slash + 1));
+        if (dur !== null && cur !== null) {
+          if (dur <= 0) return null;
+          return { currentTime: Math.max(0, Math.min(dur, cur)), duration: dur };
+        }
+      }
+    }
+
+    const pb = bar.querySelector("#progress-bar");
+    if (pb) {
+      const maxAttr = pb.getAttribute("aria-valuemax");
+      if (maxAttr !== null && maxAttr !== "") {
+        const dur = Number(maxAttr);
+        const valAttr = pb.getAttribute("aria-valuenow");
+        const cur = valAttr !== null && valAttr !== "" ? Number(valAttr) : Number(pb.value);
+        if (Number.isFinite(dur) && dur > 0 && Number.isFinite(cur) && cur >= 0) {
+          return { currentTime: Math.max(0, Math.min(dur, cur)), duration: dur };
+        }
+      }
+    }
+
+    return null;
+  }
+
+  function readPlayerApiTiming(playerApi) {
+    if (!playerApi) return null;
+    try {
+      if (
+        typeof playerApi.getDuration === "function" &&
+        typeof playerApi.getCurrentTime === "function"
+      ) {
+        const dur = Number(playerApi.getDuration());
+        const cur = Number(playerApi.getCurrentTime());
+        if (Number.isFinite(dur) && dur > 0 && Number.isFinite(cur) && cur >= 0) {
+          return { currentTime: Math.max(0, Math.min(dur, cur)), duration: dur };
+        }
+      }
+    } catch (_) {}
+    try {
+      if (typeof playerApi.getProgressState === "function") {
+        const st = playerApi.getProgressState();
+        if (
+          st &&
+          Number.isFinite(st.duration) &&
+          st.duration > 0 &&
+          Number.isFinite(st.current) &&
+          st.current >= 0
+        ) {
+          return { currentTime: Math.max(0, Math.min(st.duration, st.current)), duration: st.duration };
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function getPlayerTiming(bar, playerApi, video) {
+    const api = readPlayerApiTiming(playerApi);
+    const barTiming = readPlayerBarTiming(bar);
+    const videoDur =
+      video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    const videoCur =
+      video && Number.isFinite(video.currentTime) && video.currentTime >= 0 ? video.currentTime : 0;
+
+    let metaDur = 0;
+    try {
+      const resp =
+        playerApi && typeof playerApi.getPlayerResponse === "function"
+          ? playerApi.getPlayerResponse()
+          : null;
+      const len = Number(resp && resp.videoDetails && resp.videoDetails.lengthSeconds);
+      if (Number.isFinite(len) && len > 0) metaDur = len;
+    } catch (_) {}
+
+    if (api) {
+      // YouTube Music uses gapless MSE playback that appends auto-played tracks onto the same
+      // <video> element timeline, causing video.duration (and occasionally raw getters) to report
+      // the sum of multiple songs. Prefer track-relative timing from ytmusic-player-bar if api
+      // appears stitched.
+      const apiMatchesMeta = metaDur > 0 && Math.abs(api.duration - metaDur) <= 3;
+      const apiLooksStitched =
+        !apiMatchesMeta &&
+        barTiming &&
+        api.duration > barTiming.duration + 3 &&
+        (api.currentTime > barTiming.duration + 2 ||
+          (videoDur > 0 &&
+            Math.abs(api.duration - videoDur) <= 3 &&
+            api.currentTime > barTiming.currentTime + 3) ||
+          (metaDur > 0 &&
+            Math.abs(barTiming.duration - metaDur) <= 3 &&
+            Math.abs(api.duration - metaDur) > 3));
+
+      if (apiLooksStitched) {
+        return barTiming;
+      }
+      return api;
+    }
+
+    if (barTiming) {
+      return barTiming;
+    }
+
+    if (videoDur > 0) {
+      return { currentTime: Math.max(0, Math.min(videoDur, videoCur)), duration: videoDur };
+    }
+
+    return { currentTime: 0, duration: 0 };
+  }
+
   function extractPlayer() {
     const bar = document.querySelector("ytmusic-player-bar");
     const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+    const moviePlayer = getPlayerApi(bar);
     const titleEl =
       bar &&
       (bar.querySelector(".title.ytmusic-player-bar") ||
@@ -866,13 +1018,11 @@
     const album = parts[1] || "";
 
     const artwork = bar ? getImgSrc(bar) : null;
-    const duration = video && Number.isFinite(video.duration) ? video.duration : 0;
-    const currentTime = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const { currentTime, duration } = getPlayerTiming(bar, moviePlayer, video);
     const isPlaying = video ? !video.paused && !video.ended && video.readyState > 1 : false;
 
     let volume = 100;
     let isMuted = false;
-    const moviePlayer = document.querySelector("#movie_player");
     if (moviePlayer && typeof moviePlayer.getVolume === "function") {
       try {
         volume = Math.round(moviePlayer.getVolume());
@@ -2759,15 +2909,23 @@
     },
     seek(fraction) {
       const f = Math.max(0, Math.min(1, Number(fraction) || 0));
+      const bar = document.querySelector("ytmusic-player-bar");
       const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
-      const duration = video && Number.isFinite(video.duration) ? video.duration : 0;
-      if (duration <= 0) return;
-      const target = f * duration;
-      const moviePlayer = document.querySelector("#movie_player");
+      const moviePlayer = getPlayerApi(bar);
+      const timing = getPlayerTiming(bar, moviePlayer, video);
+      if (timing.duration <= 0) return;
+      const target = f * timing.duration;
       if (moviePlayer && typeof moviePlayer.seekTo === "function") {
         moviePlayer.seekTo(target, true);
       } else if (video) {
-        video.currentTime = target;
+        const offset =
+          Number.isFinite(video.duration) &&
+          Number.isFinite(video.currentTime) &&
+          video.duration > timing.duration + 3 &&
+          video.currentTime >= timing.currentTime
+            ? video.currentTime - timing.currentTime
+            : 0;
+        video.currentTime = offset + target;
       }
       scheduleSync(80);
     },
