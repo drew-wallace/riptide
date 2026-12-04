@@ -1,5 +1,10 @@
 use crate::protocol::PlayerState;
 use crate::webview::WebController;
+#[cfg(target_os = "windows")]
+use crate::win_taskbar::TaskbarThumbControls;
+
+#[cfg(target_os = "windows")]
+pub(crate) use imp::MediaDispatcher;
 
 /// Sets an explicit Windows AppUserModelID for Riptide before any windows are created so
 /// Windows Shell / SMTC can properly identify the unpackaged Win32 process.
@@ -24,8 +29,9 @@ pub fn init_process_app_id(_app_id: &str) {}
 
 /// Native Windows media control integration for Riptide.
 ///
-/// Combines three coordinated layers so hardware media keys, headset buttons, and the Windows
-/// media overlay work reliably whether Riptide is focused, unfocused, or minimized:
+/// Combines four coordinated layers so hardware media keys, headset buttons, the Windows
+/// media overlay, and the taskbar hover preview work reliably whether Riptide is focused,
+/// unfocused, or minimized:
 /// 1. Windows System Media Transport Controls (SMTC) for Quick Settings / Lock Screen metadata,
 ///    album art, timeline scrubbing, and Bluetooth/AVRCP controls.
 /// 2. Global Win32 `RegisterHotKey` listener (active while Riptide has media loaded) for physical
@@ -33,8 +39,10 @@ pub fn init_process_app_id(_app_id: &str) {}
 ///    even though audio streams from the child `msedgewebview2.exe` process.
 /// 3. Focused-window `WM_APPCOMMAND` / `WM_KEYDOWN` subclassing as an additional fallback while
 ///    leaving hardware Volume keys untouched so they keep controlling Windows system volume.
+/// 4. Windows Taskbar thumbnail toolbar (`ITaskbarList3`) Previous / Play-Pause / Next buttons
+///    underneath Riptide's taskbar hover preview.
 ///
-/// All layers share a short deduplication gate so a single keypress can never double-trigger.
+/// Media key layers share a short deduplication gate so a single keypress can never double-trigger.
 pub struct WinMediaControls {
     #[cfg(target_os = "windows")]
     window_title: String,
@@ -46,6 +54,8 @@ pub struct WinMediaControls {
     hotkeys: Option<imp::GlobalMediaHotkeys>,
     #[cfg(target_os = "windows")]
     subclass: Option<imp::AppCommandSubclass>,
+    #[cfg(target_os = "windows")]
+    taskbar: Option<TaskbarThumbControls>,
 }
 
 impl WinMediaControls {
@@ -60,6 +70,7 @@ impl WinMediaControls {
                 smtc: None,
                 hotkeys,
                 subclass: None,
+                taskbar: None,
             };
             this.try_attach_window_hooks();
             this
@@ -71,9 +82,14 @@ impl WinMediaControls {
         }
     }
 
+    pub fn ensure_attached(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.try_attach_window_hooks();
+    }
+
     #[cfg(target_os = "windows")]
     fn try_attach_window_hooks(&mut self) {
-        if self.smtc.is_some() && self.subclass.is_some() {
+        if self.smtc.is_some() && self.subclass.is_some() && self.taskbar.is_some() {
             return;
         }
         let hwnd = crate::win_video::find_own_window_by_title(&self.window_title);
@@ -86,6 +102,9 @@ impl WinMediaControls {
         if self.subclass.is_none() {
             self.subclass = imp::AppCommandSubclass::install(hwnd, self.dispatcher.clone());
         }
+        if self.taskbar.is_none() {
+            self.taskbar = TaskbarThumbControls::attach(hwnd, self.dispatcher.clone());
+        }
     }
 
     pub fn sync(&mut self, player: &PlayerState) {
@@ -97,6 +116,9 @@ impl WinMediaControls {
             }
             if let Some(ref mut smtc) = self.smtc {
                 smtc.sync(player);
+            }
+            if let Some(ref mut taskbar) = self.taskbar {
+                taskbar.sync(player.has_media, player.is_playing);
             }
         }
         #[cfg(not(target_os = "windows"))]
@@ -311,7 +333,7 @@ mod imp {
             }
         }
 
-        pub fn send_gated(&self, group: MediaActionGroup, cmd: WebCommand) {
+        pub(super) fn send_gated(&self, group: MediaActionGroup, cmd: WebCommand) {
             let allow = match self.last_action.lock() {
                 Ok(mut guard) => should_dispatch_action(&mut guard, group, Instant::now()),
                 Err(_) => true,

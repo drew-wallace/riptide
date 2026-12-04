@@ -567,6 +567,10 @@ impl YtmTidalApp {
         app
     }
 
+    pub fn attach_window_integrations(&mut self) {
+        self.media_controls.ensure_attached();
+    }
+
     pub fn rebuild_feed_rows(&mut self) {
         let today = now_local();
         let filter = self.feed_filter;

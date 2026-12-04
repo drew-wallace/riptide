@@ -13,6 +13,9 @@ A native Rust desktop client for YouTube Music built with **GPUI** (from Zed) an
 ### Settings & Feed Schedule
 ![Riptide Settings](screenshots/settings.png)
 
+### Playback Controls
+![Riptide Settings](screenshots/preview-controls.png)
+
 ## UI & UX Differences from YouTube Music
 
 Riptide reimagines the YouTube Music web experience as a distraction-free, TIDAL-inspired native desktop app:

@@ -12,6 +12,7 @@ mod ui;
 mod webview;
 mod win_icon;
 mod win_media;
+mod win_taskbar;
 mod win_video;
 
 use std::sync::Arc;
@@ -60,15 +61,17 @@ fn main() {
             ..Default::default()
         };
 
-        cx.open_window(options, move |window, cx| {
-            let app = cx.new(|cx| YtmTidalApp::new(controller, event_rx, cx));
-            let focus_handle = app.read(cx).focus_handle(cx);
-            window.focus(&focus_handle);
-            app
-        })
-        .expect("failed to open main GPUI window");
+        let window_handle = cx
+            .open_window(options, move |window, cx| {
+                let app = cx.new(|cx| YtmTidalApp::new(controller, event_rx, cx));
+                let focus_handle = app.read(cx).focus_handle(cx);
+                window.focus(&focus_handle);
+                app
+            })
+            .expect("failed to open main GPUI window");
 
         win_icon::apply_window_icon_by_title(window_title);
+        let _ = window_handle.update(cx, |app, _, _| app.attach_window_integrations());
 
         cx.on_window_closed(move |cx| {
             if cx.windows().is_empty() {
