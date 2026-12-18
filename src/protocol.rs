@@ -223,6 +223,7 @@ pub struct PlayerState {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub video_id: Option<String>,
     pub subtitle_links: Vec<TextLink>,
     pub artwork_url: Option<String>,
     pub is_playing: bool,

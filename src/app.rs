@@ -25,6 +25,7 @@ use crate::time_util::{
 };
 use crate::ui::{content, drawer, feed_view, overlays, player_bar, settings_view, sidebar, topbar};
 use crate::webview::WebController;
+use crate::discord_rpc::{DiscordRpc, DiscordStatusDisplay};
 use crate::win_media::WinMediaControls;
 use crate::win_video;
 
@@ -203,6 +204,7 @@ pub struct YtmTidalApp {
     pub volume_hover: Option<(f32, Pixels)>,
     pub volume_osd_until: Option<Instant>,
     media_controls: WinMediaControls,
+    pub discord_rpc: DiscordRpc,
     nav_history: Vec<NavHistoryEntry>,
     nav_idx: Option<usize>,
     /// URL we intentionally navigated WebView to during Back/Forward (do not push as a new entry)
@@ -413,6 +415,7 @@ impl YtmTidalApp {
                             }
 
                             app.media_controls.sync(&app.state.player);
+                            app.discord_rpc.sync(&app.state.player);
 
                             // Trigger startup / missed-schedule Feed refresh once signed in
                             app.check_startup_feed_schedule(cx);
@@ -495,6 +498,7 @@ impl YtmTidalApp {
 
         let webview_visible = controller.is_webview_visible();
         let media_controls = WinMediaControls::new("Riptide", controller.clone());
+        let discord_rpc = DiscordRpc::new(settings.discord_rpc_config());
         let past = Instant::now() - Duration::from_secs(1);
 
         let mut initial_state = BridgeState::default();
@@ -549,6 +553,7 @@ impl YtmTidalApp {
             volume_hover: None,
             volume_osd_until: None,
             media_controls,
+            discord_rpc,
             nav_history: Vec::new(),
             nav_idx: None,
             expected_history_url: None,
@@ -1087,6 +1092,45 @@ impl YtmTidalApp {
         self.settings.feed_daily_hour = (next / 60) as u8;
         self.settings.feed_daily_minute = (next % 60) as u8;
         self.settings.save();
+        cx.notify();
+    }
+
+    pub fn set_discord_rpc_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.discord_rpc_enabled = enabled;
+        self.settings.save();
+        self.discord_rpc
+            .update_config(self.settings.discord_rpc_config());
+        cx.notify();
+    }
+
+    pub fn set_discord_rpc_show_when_paused(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.discord_rpc_show_when_paused = enabled;
+        self.settings.save();
+        self.discord_rpc
+            .update_config(self.settings.discord_rpc_config());
+        cx.notify();
+    }
+
+    pub fn set_discord_rpc_show_button(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.settings.discord_rpc_show_button = enabled;
+        self.settings.save();
+        self.discord_rpc
+            .update_config(self.settings.discord_rpc_config());
+        cx.notify();
+    }
+
+    pub fn set_discord_rpc_status_display(
+        &mut self,
+        display: DiscordStatusDisplay,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.discord_rpc_status_display == display {
+            return;
+        }
+        self.settings.discord_rpc_status_display = display;
+        self.settings.save();
+        self.discord_rpc
+            .update_config(self.settings.discord_rpc_config());
         cx.notify();
     }
 

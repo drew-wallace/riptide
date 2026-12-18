@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::discord_rpc::{DiscordRpcConfig, DiscordStatusDisplay};
 use crate::protocol::{FeedArtistSource, FeedRelease};
 
 fn default_true() -> bool {
@@ -36,6 +37,18 @@ pub struct AppSettings {
     /// Persisted mute state.
     #[serde(default)]
     pub is_muted: bool,
+    /// Enable Discord Rich Presence over local Discord IPC.
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
+    /// Keep displaying presence with "(Paused)" when playback is paused (false clears presence).
+    #[serde(default)]
+    pub discord_rpc_show_when_paused: bool,
+    /// Include a "Listen on YouTube Music" button on the Discord activity card.
+    #[serde(default = "default_true")]
+    pub discord_rpc_show_button: bool,
+    /// Which field Discord displays in compact member-list "Listening to ..." status text.
+    #[serde(default)]
+    pub discord_rpc_status_display: DiscordStatusDisplay,
 }
 
 impl Default for AppSettings {
@@ -50,6 +63,21 @@ impl Default for AppSettings {
             feed_run_if_missed: true,
             volume: default_volume(),
             is_muted: false,
+            discord_rpc_enabled: true,
+            discord_rpc_show_when_paused: false,
+            discord_rpc_show_button: true,
+            discord_rpc_status_display: DiscordStatusDisplay::AppName,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn discord_rpc_config(&self) -> DiscordRpcConfig {
+        DiscordRpcConfig {
+            enabled: self.discord_rpc_enabled,
+            show_when_paused: self.discord_rpc_show_when_paused,
+            show_button: self.discord_rpc_show_button,
+            status_display: self.discord_rpc_status_display,
         }
     }
 }

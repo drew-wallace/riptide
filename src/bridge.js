@@ -1215,6 +1215,32 @@
       }
     }
 
+    let videoId = null;
+    try {
+      const fromData =
+        moviePlayer && typeof moviePlayer.getVideoData === "function"
+          ? moviePlayer.getVideoData()?.video_id
+          : null;
+      const fromResp =
+        !fromData && moviePlayer && typeof moviePlayer.getPlayerResponse === "function"
+          ? moviePlayer.getPlayerResponse()?.videoDetails?.videoId
+          : null;
+      const fromBar =
+        !fromData && !fromResp && bar
+          ? bar.currentItem?.playlistPanelVideoRenderer?.videoId ||
+            bar.playerBarData?.videoId ||
+            null
+          : null;
+      const fromUrl =
+        !fromData && !fromResp && !fromBar && window.location.pathname.startsWith("/watch")
+          ? new URLSearchParams(window.location.search).get("v")
+          : null;
+      const candidate = String(fromData || fromResp || fromBar || fromUrl || "").trim();
+      if (/^[A-Za-z0-9_-]{8,20}$/.test(candidate)) {
+        videoId = candidate;
+      }
+    } catch (_) {}
+
     const hasMedia = !!(title || duration > 0);
 
     return {
@@ -1222,6 +1248,7 @@
       title,
       artist,
       album,
+      video_id: videoId,
       subtitle_links: subtitleLinks,
       artwork_url: artwork,
       is_playing: isPlaying,

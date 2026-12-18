@@ -16,6 +16,9 @@ A native Rust desktop client for YouTube Music built with **GPUI** (from Zed) an
 ### Playback Controls
 ![Riptide Settings](screenshots/preview-controls.png)
 
+### Discord Rich Presence
+![Riptide Discord Rich Presence](screenshots/discord.png)
+
 ## UI & UX Differences from YouTube Music
 
 Riptide reimagines the YouTube Music web experience as a distraction-free, TIDAL-inspired native desktop app:
@@ -23,6 +26,7 @@ Riptide reimagines the YouTube Music web experience as a distraction-free, TIDAL
 - **TIDAL-Styled Native Interface**: Replaces YouTube Music's browser UI with hardware-accelerated obsidian monochrome surfaces, hairline borders, electric cyan (`#00FFFF`) accents, larger monochrome iconography, and a custom OS taskbar/titlebar icon.
 - **Personalized Release Feed *(New Feature)***: Adds a TIDAL-style **Feed** tab below **Home** that YouTube Music lacks—tracking new albums, EPs, and singles from your **Subscribed**, **Collection**, or **Both** artists, grouped into Sunday-start calendar buckets (**This week**, **Last week**, **This month**, **Last month**, **Older**) with **All / Albums / Singles & EPs** filters. Includes an unread badge that clears automatically when you visit Feed, on-hover **▶** play buttons on artwork, a far-right `⋯` action menu, and configurable automatic refresh schedules (**On app open**, **Once daily** at a chosen time, and **Run immediately if missed**).
 - **Native Desktop Navigation & Smooth Scrolling**: Maintains a unified Back/Forward history stack across YouTube Music pages, Feed, and Settings, automatic scroll-to-top on new pages, and exact scroll-position restoration when stepping through history.
+- **Discord Rich Presence**: Displays live **Listening** activity on your Discord profile over local IPC with track title, artist, album artwork, live progress bar, an optional **Listen on YouTube Music** button, configurable paused behavior, and selectable **Status Display** (**Riptide**, **Artist**, or **Track**) in **Settings**.
 - Hover tooltips with shortcut badges on controls
 
 ## How It Works (ToS-Friendly Architecture)

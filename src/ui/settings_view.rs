@@ -1,6 +1,7 @@
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
 use crate::app::{ScrollTarget, YtmTidalApp};
+use crate::discord_rpc::{DiscordConnectionState, DiscordStatusDisplay};
 use crate::protocol::{FeedArtistSource, WebCommand};
 use crate::theme::TidalTheme;
 use crate::time_util::{format_12h_time, format_relative_age, now_unix_secs};
@@ -14,6 +15,11 @@ pub fn render_settings_view(app: &YtmTidalApp, cx: &mut Context<YtmTidalApp>) ->
     let daily_hour = s.feed_daily_hour;
     let daily_minute = s.feed_daily_minute;
     let run_if_missed = s.feed_run_if_missed;
+    let discord_enabled = s.discord_rpc_enabled;
+    let discord_show_when_paused = s.discord_rpc_show_when_paused;
+    let discord_show_button = s.discord_rpc_show_button;
+    let discord_status_display = s.discord_rpc_status_display;
+    let discord_conn_state = app.discord_rpc.connection_state();
 
     let feed_loading = app.feed_loading;
     let releases_count = app.feed_releases.len();
@@ -416,6 +422,185 @@ pub fn render_settings_view(app: &YtmTidalApp, cx: &mut Context<YtmTidalApp>) ->
                         ),
                 ),
         )
+        // DISCORD RICH PRESENCE SECTION
+        .child(
+            div()
+                .max_w(px(700.0))
+                .p_6()
+                .rounded(px(12.0))
+                .bg(TidalTheme::bg_surface())
+                .border_1()
+                .border_color(TidalTheme::border_subtle())
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(TidalTheme::text_primary())
+                                        .child("Discord Rich Presence"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(TidalTheme::text_secondary())
+                                        .child("Display your live listening activity on Discord via local IPC—no account login or external server required."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(12.0))
+                                .bg(if discord_conn_state == DiscordConnectionState::Connected {
+                                    TidalTheme::accent_tint()
+                                } else {
+                                    TidalTheme::bg_input()
+                                })
+                                .border_1()
+                                .border_color(if discord_conn_state == DiscordConnectionState::Connected {
+                                    TidalTheme::accent()
+                                } else {
+                                    TidalTheme::border_subtle()
+                                })
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(match discord_conn_state {
+                                            DiscordConnectionState::Connected => TidalTheme::accent(),
+                                            DiscordConnectionState::WaitingForDiscord => {
+                                                TidalTheme::text_secondary()
+                                            }
+                                            DiscordConnectionState::Disabled => TidalTheme::text_muted(),
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if discord_conn_state == DiscordConnectionState::Connected {
+                                            TidalTheme::accent()
+                                        } else {
+                                            TidalTheme::text_secondary()
+                                        })
+                                        .child(discord_conn_state.label()),
+                                ),
+                        ),
+                )
+                .child(toggle_row(
+                    "settings-discord-rpc-toggle",
+                    "Enable Discord Rich Presence",
+                    "Share your currently playing track, album art, and live progress bar with Discord.",
+                    discord_enabled,
+                    cx.listener(|this, _, _, cx| {
+                        this.set_discord_rpc_enabled(!this.settings.discord_rpc_enabled, cx);
+                    }),
+                ))
+                .when(discord_enabled, |section| {
+                    section
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(1.0))
+                                .bg(TidalTheme::border_subtle()),
+                        )
+                        .child(toggle_row(
+                            "settings-discord-paused-toggle",
+                            "Show when paused",
+                            "Keep displaying the track as Paused instead of clearing your Discord status.",
+                            discord_show_when_paused,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_discord_rpc_show_when_paused(
+                                    !this.settings.discord_rpc_show_when_paused,
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(toggle_row(
+                            "settings-discord-button-toggle",
+                            "Show \"Listen on YouTube Music\" button",
+                            "Include a link button on your Discord activity card pointing to the current track.",
+                            discord_show_button,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_discord_rpc_show_button(
+                                    !this.settings.discord_rpc_show_button,
+                                    cx,
+                                );
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(TidalTheme::text_primary())
+                                                .child("Status Display"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(TidalTheme::text_muted())
+                                                .child("Choose what appears next to \"Listening to\" in Discord member lists."),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2p5()
+                                        .child(discord_display_card(
+                                            "discord-display-app",
+                                            "Riptide",
+                                            "Listening to Riptide",
+                                            discord_status_display == DiscordStatusDisplay::AppName,
+                                            DiscordStatusDisplay::AppName,
+                                            cx,
+                                        ))
+                                        .child(discord_display_card(
+                                            "discord-display-artist",
+                                            "Artist",
+                                            "Listening to <Artist>",
+                                            discord_status_display == DiscordStatusDisplay::Artist,
+                                            DiscordStatusDisplay::Artist,
+                                            cx,
+                                        ))
+                                        .child(discord_display_card(
+                                            "discord-display-track",
+                                            "Track",
+                                            "Listening to <Track>",
+                                            discord_status_display == DiscordStatusDisplay::Track,
+                                            DiscordStatusDisplay::Track,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                }),
+        )
         // ACCOUNT & WEBVIEW SECTION
         .child(
             div()
@@ -655,6 +840,57 @@ fn source_card(
         .gap_1()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.set_feed_source(target, cx);
+        }))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(if active {
+                    TidalTheme::accent()
+                } else {
+                    TidalTheme::text_primary()
+                })
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(TidalTheme::text_muted())
+                .child(desc),
+        )
+}
+
+fn discord_display_card(
+    id: &'static str,
+    title: &'static str,
+    desc: &'static str,
+    active: bool,
+    target: DiscordStatusDisplay,
+    cx: &mut Context<YtmTidalApp>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .flex_1()
+        .p_3p5()
+        .rounded(px(10.0))
+        .bg(if active {
+            TidalTheme::accent_tint()
+        } else {
+            TidalTheme::bg_input()
+        })
+        .border_1()
+        .border_color(if active {
+            TidalTheme::accent()
+        } else {
+            TidalTheme::border_default()
+        })
+        .hover(|s| s.bg(TidalTheme::bg_surface_hover()))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.set_discord_rpc_status_display(target, cx);
         }))
         .child(
             div()

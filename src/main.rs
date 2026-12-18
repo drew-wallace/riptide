@@ -1,5 +1,6 @@
 mod app;
 mod deezer;
+mod discord_rpc;
 mod http_image_client;
 mod protocol;
 mod scrub_bar;
