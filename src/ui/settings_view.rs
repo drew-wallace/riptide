@@ -437,14 +437,16 @@ pub fn render_settings_view(app: &YtmTidalApp, cx: &mut Context<YtmTidalApp>) ->
                 .child(
                     div()
                         .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap_4()
+                        .flex_col()
+                        .w_full()
+                        .gap_1()
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap_1()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .gap_3()
                                 .child(
                                     div()
                                         .text_base()
@@ -454,54 +456,56 @@ pub fn render_settings_view(app: &YtmTidalApp, cx: &mut Context<YtmTidalApp>) ->
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(TidalTheme::text_secondary())
-                                        .child("Display your live listening activity on Discord via local IPC—no account login or external server required."),
+                                        .flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded(px(12.0))
+                                        .bg(if discord_conn_state == DiscordConnectionState::Connected {
+                                            TidalTheme::accent_tint()
+                                        } else {
+                                            TidalTheme::bg_input()
+                                        })
+                                        .border_1()
+                                        .border_color(if discord_conn_state == DiscordConnectionState::Connected {
+                                            TidalTheme::accent()
+                                        } else {
+                                            TidalTheme::border_subtle()
+                                        })
+                                        .child(
+                                            div()
+                                                .w(px(6.0))
+                                                .h(px(6.0))
+                                                .rounded_full()
+                                                .bg(match discord_conn_state {
+                                                    DiscordConnectionState::Connected => TidalTheme::accent(),
+                                                    DiscordConnectionState::WaitingForDiscord => {
+                                                        TidalTheme::text_secondary()
+                                                    }
+                                                    DiscordConnectionState::Disabled => TidalTheme::text_muted(),
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .whitespace_nowrap()
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if discord_conn_state == DiscordConnectionState::Connected {
+                                                    TidalTheme::accent()
+                                                } else {
+                                                    TidalTheme::text_secondary()
+                                                })
+                                                .child(discord_conn_state.label()),
+                                        ),
                                 ),
                         )
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .px_2p5()
-                                .py_1()
-                                .rounded(px(12.0))
-                                .bg(if discord_conn_state == DiscordConnectionState::Connected {
-                                    TidalTheme::accent_tint()
-                                } else {
-                                    TidalTheme::bg_input()
-                                })
-                                .border_1()
-                                .border_color(if discord_conn_state == DiscordConnectionState::Connected {
-                                    TidalTheme::accent()
-                                } else {
-                                    TidalTheme::border_subtle()
-                                })
-                                .child(
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(match discord_conn_state {
-                                            DiscordConnectionState::Connected => TidalTheme::accent(),
-                                            DiscordConnectionState::WaitingForDiscord => {
-                                                TidalTheme::text_secondary()
-                                            }
-                                            DiscordConnectionState::Disabled => TidalTheme::text_muted(),
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if discord_conn_state == DiscordConnectionState::Connected {
-                                            TidalTheme::accent()
-                                        } else {
-                                            TidalTheme::text_secondary()
-                                        })
-                                        .child(discord_conn_state.label()),
-                                ),
+                                .text_xs()
+                                .text_color(TidalTheme::text_secondary())
+                                .child("Display your live listening activity on Discord via local IPC—no account login or external server required."),
                         ),
                 )
                 .child(toggle_row(
